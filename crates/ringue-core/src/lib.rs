@@ -18,9 +18,9 @@ pub const MODE_ARCADE: u8 = 0;
 pub const MODE_LOCAL_2P: u8 = 1;
 pub const MODE_ONLINE: u8 = 2;
 
-// --- Snapshot v2 length (bytes) ---
-pub const SNAP_LEN: usize = 40;
-pub const SNAP_PROTO_VER: u8 = 2;
+// --- Snapshot v3 length (bytes) ---
+pub const SNAP_LEN: usize = 48;
+pub const SNAP_PROTO_VER: u8 = 3;
 
 // --- SFX event bitmask returned from tick() ---
 pub const SFX_BELL: u32 = 1 << 0;
@@ -299,10 +299,17 @@ pub struct Game {
     pub global_time: f32,
     pub hitstop: f32,
     pub slowmo_timer: f32,
+    pub slowmo_owner: u8, // 0 = p1, 1 = p2, 2 = none
     pub shake_time: f32,
     pub shake_mag: f32,
     pub flash_alpha: f32,
     pub flash_color: u32,
+    pub ev_seq: u8,
+    pub ev_code: u8,
+    pub ev_val: u8,
+    pub ev_flags: u8,
+    pub ev_flash_kind: u8,
+    pub ev_side: i8,
     pub crowd_excite: f32,
     pub ref_count: u8,
     pub ref_count_timer: f32,
@@ -341,10 +348,17 @@ impl Game {
             global_time: 0.0,
             hitstop: 0.0,
             slowmo_timer: 0.0,
+            slowmo_owner: 2,
             shake_time: 0.0,
             shake_mag: 0.0,
             flash_alpha: 0.0,
             flash_color: 0xffffff,
+            ev_seq: 0,
+            ev_code: FLOAT_NONE,
+            ev_val: 0,
+            ev_flags: 0,
+            ev_flash_kind: 0,
+            ev_side: 0,
             crowd_excite: 0.0,
             ref_count: 0,
             ref_count_timer: 0.0,
@@ -391,6 +405,7 @@ impl Game {
         self.state = GameState::Title;
         self.paused = false;
         self.slowmo_timer = 0.0;
+        self.slowmo_owner = 2;
     }
 
     pub fn setup_bout(&mut self, idx: usize, reset_score: bool) {
@@ -412,6 +427,8 @@ impl Game {
         self.same_height_streak = 0;
         self.ai_pattern_step = 0;
         self.slowmo_timer = 0.0;
+        self.slowmo_owner = 2;
+        self.mash_progress = 0.0;
         self.paused = false;
         self.particles = [Particle::EMPTY; MAX_PARTICLES];
         self.floaters = [Floater::EMPTY; MAX_FLOATERS];
@@ -492,6 +509,36 @@ impl Game {
         if alpha > self.flash_alpha {
             self.flash_alpha = alpha;
         }
+        self.ev_flash_kind = match color {
+            0xffe88a | 0xffd447 => 2,
+            0xff2c48 => 3,
+            0x7beeff => 4,
+            0xff5a2a => 5,
+            _ => 1,
+        };
+    }
+
+    fn record_fx_event(
+        &mut self,
+        code: u8,
+        val: u8,
+        target_is_p1: bool,
+        is_body: bool,
+        heavy: bool,
+        is_special: bool,
+        side: i8,
+    ) {
+        self.ev_seq = self.ev_seq.wrapping_add(1);
+        if self.ev_seq == 0 {
+            self.ev_seq = 1;
+        }
+        self.ev_code = code;
+        self.ev_val = val;
+        self.ev_flags = (target_is_p1 as u8)
+            | ((is_body as u8) << 1)
+            | ((heavy as u8) << 2)
+            | ((is_special as u8) << 3);
+        self.ev_side = side;
     }
 
     fn spawn_particles(&mut self, x: f32, y: f32, color: u32, count: usize, speed: f32) {
@@ -588,7 +635,7 @@ impl Game {
             return;
         }
 
-        if self.state == GameState::PlayerDown {
+        if self.state == GameState::PlayerDown && player_idx == 0 {
             if matches!(
                 action,
                 ACT_SPECIAL | ACT_PUNCH_L | ACT_PUNCH_R | ACT_BODY_L | ACT_BODY_R
@@ -607,6 +654,34 @@ impl Game {
                     self.p2.action = FighterAction::Idle;
                     self.p2.timer = 1.0;
                     self.spawn_floater(128.0, 122.0, FLOAT_STAND, 0, 0x4ef08a, 2);
+                    self.record_fx_event(FLOAT_STAND, 0, true, false, false, false, 0);
+                    self.pending_sfx |= SFX_CROWD;
+                    self.crowd_excite = 0.85;
+                }
+            }
+            return;
+        }
+
+        if self.state == GameState::OppDown && player_idx == 1 && self.mode != MODE_ARCADE {
+            if matches!(
+                action,
+                ACT_SPECIAL | ACT_PUNCH_L | ACT_PUNCH_R | ACT_BODY_L | ACT_BODY_R
+            ) {
+                self.mash_progress += 11.0 + self.rand_f32() * 5.0;
+                self.add_shake(1.5, 0.05);
+                self.pending_sfx |= SFX_DODGE;
+                if self.mash_progress >= 100.0 && self.ref_count < 10 && self.p2.round_kds < 3 {
+                    let pct = (0.62 - self.p2.knockdowns as f32 * 0.14).max(0.32);
+                    self.p2.hp = (self.p2.max_hp * pct).round();
+                    self.p2.stamina = self.p2.max_stamina;
+                    self.p2.guard_hp = 100.0;
+                    self.p2.exhaust_timer = 0.0;
+                    self.p2.action = FighterAction::Idle;
+                    self.state = GameState::Fight;
+                    self.p1.action = FighterAction::Idle;
+                    self.p1.timer = 0.0;
+                    self.spawn_floater(128.0, 74.0, FLOAT_STAND, 0, 0x4ef08a, 2);
+                    self.record_fx_event(FLOAT_STAND, 0, false, false, false, false, 0);
                     self.pending_sfx |= SFX_CROWD;
                     self.crowd_excite = 0.85;
                 }
@@ -723,16 +798,37 @@ impl Game {
                 self.pending_sfx |= SFX_DODGE;
             }
             ACT_PUNCH_L | ACT_PUNCH_R | ACT_BODY_L | ACT_BODY_R => {
+                let is_pvp = self.mode != MODE_ARCADE;
                 let f = if is_p2 { &mut self.p2 } else { &mut self.p1 };
                 f.buf_action = 0;
                 f.buf_timer = 0.0;
                 f.guard_zone = GuardZone::None;
                 f.guarding = false;
                 let (act, atype, cost, dur) = match action {
-                    ACT_PUNCH_L => (FighterAction::PunchL, AttackType::JabL, 9.0, 0.18),
-                    ACT_PUNCH_R => (FighterAction::PunchR, AttackType::JabR, 9.0, 0.18),
-                    ACT_BODY_L => (FighterAction::BodyL, AttackType::BodyL, 10.0, 0.21),
-                    _ => (FighterAction::BodyR, AttackType::BodyR, 10.0, 0.21),
+                    ACT_PUNCH_L => (
+                        FighterAction::PunchL,
+                        AttackType::JabL,
+                        9.0,
+                        if is_pvp { 0.28 } else { 0.18 },
+                    ),
+                    ACT_PUNCH_R => (
+                        FighterAction::PunchR,
+                        AttackType::JabR,
+                        9.0,
+                        if is_pvp { 0.28 } else { 0.18 },
+                    ),
+                    ACT_BODY_L => (
+                        FighterAction::BodyL,
+                        AttackType::BodyL,
+                        10.0,
+                        if is_pvp { 0.31 } else { 0.21 },
+                    ),
+                    _ => (
+                        FighterAction::BodyR,
+                        AttackType::BodyR,
+                        10.0,
+                        if is_pvp { 0.31 } else { 0.21 },
+                    ),
                 };
                 f.action = act;
                 f.attack_type = atype;
@@ -748,6 +844,7 @@ impl Game {
                 self.pending_sfx |= SFX_WHOOSH;
             }
             ACT_SPECIAL => {
+                let is_pvp = self.mode != MODE_ARCADE;
                 if has_stars {
                     let f = if is_p2 { &mut self.p2 } else { &mut self.p1 };
                     f.buf_action = 0;
@@ -757,8 +854,9 @@ impl Game {
                     f.stars -= 1;
                     f.action = FighterAction::Special;
                     f.attack_type = AttackType::Upper;
-                    f.duration = 0.36;
-                    f.timer = 0.36;
+                    let dur = if is_pvp { 0.42 } else { 0.36 };
+                    f.duration = dur;
+                    f.timer = dur;
                     f.hit_applied = false;
                     self.add_flash(0xffe88a, 0.38);
                     self.pending_sfx |= SFX_STAR;
@@ -779,8 +877,9 @@ impl Game {
                     f.guarding = false;
                     f.action = pick.0;
                     f.attack_type = pick.1;
-                    f.duration = 0.18;
-                    f.timer = 0.18;
+                    let dur = if is_pvp { 0.28 } else { 0.18 };
+                    f.duration = dur;
+                    f.timer = dur;
                     f.hit_applied = false;
                     f.stamina = (f.stamina - 9.0).max(0.0);
                     self.pending_sfx |= SFX_WHOOSH;
@@ -844,11 +943,15 @@ impl Game {
             return self.pending_sfx;
         }
 
-        // Perfect Dodge dramatic slow-mo!
-        let dt = if self.slowmo_timer > 0.0 {
+        // Perfect Dodge dramatic slow-mo (slows the rival, keeps the dodger responsive!)
+        let dt_world = if self.slowmo_timer > 0.0 {
             self.slowmo_timer = (self.slowmo_timer - dt_full).max(0.0);
+            if self.slowmo_timer <= 0.0 {
+                self.slowmo_owner = 2;
+            }
             dt_full * 0.35
         } else {
+            self.slowmo_owner = 2;
             dt_full
         };
 
@@ -868,13 +971,39 @@ impl Game {
             GameState::OppDown => {
                 self.p2.timer += dt_full;
                 self.ref_count_timer -= dt_full;
-                if self.ref_count_timer <= 0.0 {
+                if self.mode != MODE_ARCADE {
+                    if self.p2.round_kds >= 3 {
+                        if self.ref_count_timer <= 0.0 {
+                            self.ref_count += 1;
+                            self.ref_count_timer = 0.65;
+                            self.pending_sfx |= SFX_COUNT;
+                            if self.ref_count >= 3 {
+                                self.pending_sfx |= SFX_BELL | SFX_WIN;
+                                self.score += 2000;
+                                self.state = GameState::WinBout;
+                                self.crowd_excite = 1.0;
+                            }
+                        }
+                    } else if self.ref_count_timer <= 0.0 {
+                        self.ref_count += 1;
+                        self.ref_count_timer = 0.85;
+                        if self.ref_count <= 10 {
+                            self.pending_sfx |= SFX_COUNT;
+                        }
+                        if self.ref_count >= 10 {
+                            self.pending_sfx |= SFX_BELL | SFX_WIN;
+                            self.score += 2000;
+                            self.state = GameState::WinBout;
+                            self.crowd_excite = 1.0;
+                        }
+                    }
+                } else if self.ref_count_timer <= 0.0 {
                     self.ref_count += 1;
                     self.ref_count_timer = 0.78;
                     if self.ref_count <= 10 {
                         self.pending_sfx |= SFX_COUNT;
                     }
-                    if self.mode == MODE_ARCADE && self.ref_count == self.p2.will_rise_at {
+                    if self.ref_count == self.p2.will_rise_at {
                         let pct = if self.p2.knockdowns == 1 { 0.58 } else { 0.36 };
                         self.p2.hp = (self.p2.max_hp * pct).round();
                         self.p2.guard_hp = 100.0;
@@ -890,8 +1019,7 @@ impl Game {
                     {
                         self.pending_sfx |= SFX_BELL | SFX_WIN;
                         self.score += 2000 + (3u32.saturating_sub(self.round as u32)) * 500;
-                        self.state = if self.mode == MODE_ARCADE && self.opp_index + 1 >= ROSTER.len()
-                        {
+                        self.state = if self.opp_index + 1 >= ROSTER.len() {
                             GameState::Champion
                         } else {
                             GameState::WinBout
@@ -925,7 +1053,7 @@ impl Game {
                 }
             }
             GameState::Fight => {
-                self.tick_fight(dt);
+                self.tick_fight(dt_full, dt_world);
             }
             _ => {}
         }
@@ -933,8 +1061,8 @@ impl Game {
         self.pending_sfx
     }
 
-    fn tick_fight(&mut self, dt: f32) {
-        self.round_time -= dt;
+    fn tick_fight(&mut self, dt_full: f32, dt_world: f32) {
+        self.round_time -= dt_world;
         if self.round_time <= 0.0 {
             self.round_time = 0.0;
             self.pending_sfx |= SFX_BELL;
@@ -960,22 +1088,34 @@ impl Game {
             return;
         }
 
-        self.tick_player_fighter(false, dt);
+        let p1_dt = if self.slowmo_timer > 0.0 && self.slowmo_owner == 0 {
+            dt_full
+        } else {
+            dt_world
+        };
+        let p2_dt = if self.slowmo_timer > 0.0 && self.slowmo_owner == 1 {
+            dt_full
+        } else {
+            dt_world
+        };
+
+        self.tick_player_fighter(false, p1_dt);
 
         if self.p2.hit_flash > 0.0 {
-            self.p2.hit_flash = (self.p2.hit_flash - dt).max(0.0);
+            self.p2.hit_flash = (self.p2.hit_flash - dt_full).max(0.0);
         }
         if self.p1.hit_flash > 0.0 {
-            self.p1.hit_flash = (self.p1.hit_flash - dt).max(0.0);
+            self.p1.hit_flash = (self.p1.hit_flash - dt_full).max(0.0);
         }
         if self.mode == MODE_ARCADE {
-            self.tick_ai(dt);
+            self.tick_ai(dt_world);
         } else {
-            self.tick_player_fighter(true, dt);
+            self.tick_player_fighter(true, p2_dt);
         }
     }
 
     fn tick_player_fighter(&mut self, is_p2: bool, dt: f32) {
+        let is_pvp = self.mode != MODE_ARCADE;
         let mut fire_punch = false;
         let mut buffered: u32 = 0;
         {
@@ -1009,9 +1149,15 @@ impl Game {
                     f.timer -= dt;
                     let elapsed = f.duration - f.timer;
                     let hit_at = match f.action {
-                        FighterAction::Special => 0.13,
-                        FighterAction::BodyL | FighterAction::BodyR => 0.075,
-                        _ => 0.055,
+                        FighterAction::Special => {
+                            if is_pvp { 0.19 } else { 0.13 }
+                        }
+                        FighterAction::BodyL | FighterAction::BodyR => {
+                            if is_pvp { 0.16 } else { 0.075 }
+                        }
+                        _ => {
+                            if is_pvp { 0.14 } else { 0.055 }
+                        }
                     };
                     if !f.hit_applied && elapsed >= hit_at {
                         f.hit_applied = true;
@@ -1131,12 +1277,15 @@ impl Game {
                     self.pending_sfx |= SFX_STAR;
                 }
                 self.slowmo_timer = 0.26;
+                self.slowmo_owner = if attacker_is_p2 { 0 } else { 1 };
                 self.add_flash(0x7beeff, 0.32);
                 self.pending_sfx |= SFX_PERFECT;
                 self.spawn_floater(128.0, fy, FLOAT_PERFECT, 0, 0x6ff0ff, 2);
+                self.record_fx_event(FLOAT_PERFECT, 0, attacker_is_p2, false, true, false, side);
             } else {
                 d.stamina = (d.stamina + 18.0).min(d.max_stamina);
                 self.spawn_floater(128.0, fy, FLOAT_DODGE, 0, 0x4ef08a, 1);
+                self.record_fx_event(FLOAT_DODGE, 0, attacker_is_p2, false, false, false, side);
             }
             return;
         }
@@ -1166,11 +1315,13 @@ impl Game {
                     self.add_shake(4.8, 0.20);
                     self.add_flash(0x7beeff, 0.35);
                     self.spawn_floater(128.0, fy, FLOAT_GUARD_BREAK, 0, 0xff8fa3, 2);
+                    self.record_fx_event(FLOAT_GUARD_BREAK, 0, attacker_is_p2, false, true, false, side);
                 } else {
                     self.pending_sfx |= SFX_BLOCK;
                     self.add_shake(1.8, 0.07);
                     self.spawn_particles(128.0 + side as f32 * 10.0, fy + 10.0, 0x9ed8ff, 6, 55.0);
                     self.spawn_floater(128.0, fy, FLOAT_BLOCK, 0, 0x9ed8ff, 1);
+                    self.record_fx_event(FLOAT_BLOCK, 0, attacker_is_p2, false, false, false, side);
                 }
                 let _ = d_st;
                 return;
@@ -1200,11 +1351,13 @@ impl Game {
                     self.add_shake(5.2, 0.22);
                     self.add_flash(0xffd447, 0.35);
                     self.spawn_floater(128.0, fy, FLOAT_GUARD_BREAK, 0, 0xffd447, 2);
+                    self.record_fx_event(FLOAT_GUARD_BREAK, 0, attacker_is_p2, true, true, false, side);
                 } else {
                     self.pending_sfx |= SFX_HIT;
                     self.add_shake(2.8, 0.10);
-                    self.spawn_particles(128.0 + side as f32 * 10.0, fy + 22.0, 0xffc857, 8, 68.0);
+                    self.spawn_particles(128.0 + side as f32 * 10.0, fy + 28.0, 0xffc857, 8, 68.0);
                     self.spawn_floater(128.0, fy + 6.0, FLOAT_BODY, 0, 0xffc857, 1);
+                    self.record_fx_event(FLOAT_BODY, 0, attacker_is_p2, true, false, false, side);
                 }
                 return;
             }
@@ -1246,17 +1399,36 @@ impl Game {
         }
 
         if attacker_is_p2 {
-            self.apply_p1_damage(dmg, is_special || is_counter || wrong_dodge, side);
+            self.apply_p1_damage(dmg, is_special || is_counter || wrong_dodge, side, is_body);
         } else {
-            self.apply_opp_damage(dmg, side, is_special || is_counter || wrong_dodge, is_special);
+            self.apply_opp_damage(dmg, side, is_special || is_counter || wrong_dodge, is_special, is_body);
         }
 
-        if is_counter {
+        let ev_code = if is_counter {
             self.spawn_floater(128.0, fy - 4.0, FLOAT_COUNTER, 0, 0xffd447, 1);
+            FLOAT_COUNTER
+        } else if is_special {
+            self.spawn_floater(128.0, fy - 4.0, FLOAT_SPECIAL, 0, 0xffd447, 2);
+            FLOAT_SPECIAL
         } else if wrong_dodge {
             self.spawn_floater(128.0, fy - 2.0, FLOAT_WRONG_SIDE, 0, 0xff6b6b, 1);
+            FLOAT_WRONG_SIDE
         } else if is_body {
             self.spawn_floater(128.0, fy + 8.0, FLOAT_BODY, 0, 0xffc857, 1);
+            FLOAT_BODY
+        } else {
+            FLOAT_NONE
+        };
+        if self.state == GameState::Fight {
+            self.record_fx_event(
+                ev_code,
+                0,
+                attacker_is_p2,
+                is_body,
+                is_special || is_counter || wrong_dodge,
+                is_special,
+                side,
+            );
         }
         let _ = atk_type;
     }
@@ -1292,7 +1464,7 @@ impl Game {
                 self.p1.stars += 1;
                 self.pending_sfx |= SFX_STAR;
             }
-            self.apply_opp_damage(dmg, side, true, is_special);
+            self.apply_opp_damage(dmg, side, true, is_special, is_body);
             if self.p2.hp > 0.0 {
                 self.p2.action = FighterAction::Stun;
                 self.p2.timer = stun_dur + 0.25;
@@ -1325,7 +1497,7 @@ impl Game {
             let bonus = (self.last_combo / 2).min(4) as f32;
             let base = if is_body { 8.5 } else { 10.0 };
             let dmg = if is_special { 42.0 } else { base + bonus };
-            self.apply_opp_damage(dmg, side, is_special, is_special);
+            self.apply_opp_damage(dmg, side, is_special, is_special, is_body);
             self.score += if is_special {
                 750
             } else {
@@ -1412,7 +1584,7 @@ impl Game {
             self.p2.guard_break = true;
             self.p2.guard_hp = 25.0;
             self.p2.stamina = (self.p2.stamina - 22.0).max(0.0);
-            self.apply_opp_damage(dmg, side, true, false);
+            self.apply_opp_damage(dmg, side, true, false, is_body);
             self.pending_sfx |= SFX_GUARD_BREAK;
             self.score += 240;
             self.spawn_floater(128.0, 62.0, FLOAT_GUARD_BREAK, 0, 0xffd447, 2);
@@ -1433,7 +1605,7 @@ impl Game {
         } else {
             9.5
         };
-        self.apply_opp_damage(dmg, side, is_special, is_special);
+        self.apply_opp_damage(dmg, side, is_special, is_special, is_body);
         if is_body {
             self.p2.stamina = (self.p2.stamina - 12.0).max(0.0);
             self.spawn_floater(128.0 + side as f32 * 14.0, 92.0, FLOAT_BODY, 0, 0xffc857, 1);
@@ -1469,7 +1641,7 @@ impl Game {
         self.check_fury();
     }
 
-    fn apply_opp_damage(&mut self, dmg: f32, side: i8, heavy: bool, is_special: bool) {
+    fn apply_opp_damage(&mut self, dmg: f32, side: i8, heavy: bool, is_special: bool, is_body: bool) {
         self.p2.hp = (self.p2.hp - dmg).max(0.0);
         self.p2.hit_flash = if is_special { 0.20 } else { 0.12 };
         self.p2.hit_side = side;
@@ -1507,10 +1679,17 @@ impl Game {
         } else {
             self.pending_sfx |= SFX_HIT;
         }
+        let py = if is_body { 104.0 } else { 78.0 };
         self.spawn_particles(
             128.0 + side as f32 * 10.0,
-            78.0,
-            if is_special { 0xffd447 } else { 0xfff4c2 },
+            py,
+            if is_special {
+                0xffd447
+            } else if is_body {
+                0xffc857
+            } else {
+                0xfff4c2
+            },
             if is_special { 16 } else { 9 },
             if is_special { 105.0 } else { 75.0 },
         );
@@ -1532,9 +1711,11 @@ impl Game {
         self.p2.timer = 0.0;
         self.ref_count = 0;
         self.ref_count_timer = 0.9;
+        self.mash_progress = 0.0;
         self.last_combo = 0;
         self.hitstop = 0.12;
         self.slowmo_timer = 0.0;
+        self.slowmo_owner = 2;
         self.add_shake(6.0, 0.35);
         self.add_flash(0xffffff, 0.75);
         self.pending_haptic = 3;
@@ -1542,6 +1723,7 @@ impl Game {
         self.crowd_excite = 1.0;
         self.pending_sfx |= SFX_HIT | SFX_CROWD;
         self.spawn_floater(128.0, 62.0, FLOAT_DOWN, 0, 0xffd447, 2);
+        self.record_fx_event(FLOAT_DOWN, 0, false, false, true, false, 0);
 
         if self.mode != MODE_ARCADE || self.p2.round_kds >= 3 || self.p2.knockdowns >= 3 {
             self.p2.will_rise_at = 99;
@@ -1596,7 +1778,7 @@ impl Game {
         }
     }
 
-    fn apply_p1_damage(&mut self, dmg: f32, heavy: bool, side: i8) {
+    fn apply_p1_damage(&mut self, dmg: f32, heavy: bool, side: i8, is_body: bool) {
         self.p1.hp = (self.p1.hp - dmg).max(0.0);
         self.p1.action = FighterAction::Hurt;
         self.p1.guard_zone = GuardZone::None;
@@ -1612,7 +1794,8 @@ impl Game {
         self.add_flash(0xff2c48, if heavy { 0.45 } else { 0.30 });
         self.pending_haptic = 3;
         self.pending_sfx |= SFX_HURT;
-        self.spawn_particles(128.0, 132.0, 0xff4f64, 12, 85.0);
+        let py = if is_body { 148.0 } else { 128.0 };
+        self.spawn_particles(128.0 + side as f32 * 8.0, py, if is_body { 0xffc857 } else { 0xff4f64 }, 12, 85.0);
         self.last_combo = 0;
 
         if self.p1.hp <= 0.0 {
@@ -1624,8 +1807,10 @@ impl Game {
             self.ref_count_timer = 0.9;
             self.mash_progress = 0.0;
             self.slowmo_timer = 0.0;
+            self.slowmo_owner = 2;
             self.pending_sfx |= SFX_LOSE;
             self.spawn_floater(128.0, 110.0, FLOAT_DOWN, 0, 0xff4f64, 2);
+            self.record_fx_event(FLOAT_DOWN, 0, true, false, true, false, 0);
         }
     }
 
@@ -1736,7 +1921,8 @@ impl Game {
                     self.p2.feinting = is_feint;
                     if is_feint {
                         self.pending_sfx |= SFX_FEINT;
-                        self.p2.combo_left = 1;
+                        // A feint baits once and pivots into a single real strike; no forced double combo!
+                        self.p2.combo_left = 0;
                     } else {
                         self.pending_sfx |= SFX_TELEGRAPH;
                         if self.p2.combo_left == 0 {
@@ -1844,6 +2030,7 @@ impl Game {
                     self.pending_sfx |= SFX_STAR;
                 }
                 self.slowmo_timer = 0.28;
+                self.slowmo_owner = 0;
                 self.add_flash(0x7beeff, 0.32);
                 self.pending_sfx |= SFX_PERFECT;
                 self.spawn_floater(128.0, 112.0, FLOAT_PERFECT, 0, 0x6ff0ff, 2);
@@ -1906,10 +2093,10 @@ impl Game {
         if wrong_dodge {
             self.spawn_floater(128.0, 108.0, FLOAT_WRONG_SIDE, 0, 0xff6b6b, 1);
         }
-        self.apply_p1_damage(raw_dmg, is_upper || wrong_dodge, side);
+        self.apply_p1_damage(raw_dmg, is_upper || wrong_dodge, side, is_low);
     }
 
-    /// Protocol v2: compact 40-byte binary snapshot for low-bandwidth 60 Hz multiplayer sync.
+    /// Protocol v3: compact 48-byte binary snapshot with replicated FX events for 60 Hz online sync.
     pub fn pack_snapshot(&self) -> [u8; SNAP_LEN] {
         let mut b = [0u8; SNAP_LEN];
         b[0] = self.state as u8;
@@ -1950,6 +2137,8 @@ impl Game {
         b[29] = self.p2.round_kds;
         b[30] = (self.p1.guard_zone as u8 & 0x3)
             | ((self.p2.guard_zone as u8 & 0x3) << 2)
+            | if self.p1.hit_applied { 1 << 4 } else { 0 }
+            | if self.p2.hit_applied { 1 << 5 } else { 0 }
             | if self.p2.feinting { 1 << 6 } else { 0 }
             | if self.p2.guard_break { 1 << 7 } else { 0 };
         b[31] = self.p1.attack_type as u8;
@@ -1961,10 +2150,23 @@ impl Game {
         b[37] = (self.p1.hit_jiggle.clamp(0.0, 1.0) * 255.0) as u8;
         b[38] = (self.p2.hit_jiggle.clamp(0.0, 1.0) * 255.0) as u8;
         b[39] = SNAP_PROTO_VER;
+        // --- Protocol v3 FX event fields ---
+        b[40] = self.ev_seq;
+        b[41] = self.ev_code;
+        b[42] = self.ev_val;
+        b[43] = self.ev_flags;
+        b[44] = self.ev_flash_kind;
+        b[45] = (self.shake_mag.clamp(0.0, 12.75) * 20.0) as u8;
+        b[46] = self.ev_side as u8;
+        b[47] = (self.hitstop.clamp(0.0, 0.25) * 1000.0) as u8;
         b
     }
 
     pub fn apply_snapshot(&mut self, b: &[u8]) {
+        self.apply_snapshot_for_viewer(b, false);
+    }
+
+    pub fn apply_snapshot_for_viewer(&mut self, b: &[u8], viewer_is_p2: bool) {
         if b.len() < 28 {
             return;
         }
@@ -2014,13 +2216,15 @@ impl Game {
         self.p1.guard_break = (b[26] & 128) != 0;
         self.mode = b[27];
 
-        if b.len() >= SNAP_LEN {
+        if b.len() >= 40 {
             self.p1.round_kds = b[28];
             self.p2.round_kds = b[29];
             self.p1.guard_zone = decode_guard(b[30] & 0x3);
             self.p1.guarding = self.p1.guard_zone != GuardZone::None;
             self.p2.guard_zone = decode_guard((b[30] >> 2) & 0x3);
             self.p2.guarding = self.p2.guard_zone != GuardZone::None;
+            self.p1.hit_applied = (b[30] & (1 << 4)) != 0;
+            self.p2.hit_applied = (b[30] & (1 << 5)) != 0;
             self.p2.feinting = (b[30] & (1 << 6)) != 0;
             self.p2.guard_break = (b[30] & (1 << 7)) != 0;
             self.p1.attack_type = decode_attack(b[31]);
@@ -2031,6 +2235,89 @@ impl Game {
             self.last_combo = b[36];
             self.p1.hit_jiggle = b[37] as f32 / 255.0;
             self.p2.hit_jiggle = b[38] as f32 / 255.0;
+        }
+
+        if b.len() >= SNAP_LEN {
+            let new_seq = b[40];
+            let shake = b[45] as f32 / 20.0;
+            if new_seq != 0 && new_seq != self.ev_seq && self.state != GameState::Title {
+                self.ev_seq = new_seq;
+                let code = b[41];
+                let val = b[42];
+                let flags = b[43];
+                let target_is_p1 = (flags & 1) != 0;
+                let is_body = (flags & 2) != 0;
+                let heavy = (flags & 4) != 0;
+                let is_special = (flags & 8) != 0;
+                let flash_kind = b[44];
+                let side = b[46] as i8;
+
+                // Mirror vertical impact height so the viewer always sees their opponent at top & self at bottom!
+                let hit_me = if viewer_is_p2 { !target_is_p1 } else { target_is_p1 };
+                let fy = if hit_me {
+                    if is_body { 132.0 } else { 114.0 }
+                } else if is_body {
+                    98.0
+                } else {
+                    70.0
+                };
+                let py = if hit_me {
+                    if is_body { 148.0 } else { 128.0 }
+                } else if is_body {
+                    104.0
+                } else {
+                    78.0
+                };
+                let px_side = if hit_me { -side } else { side };
+
+                if shake > 0.2 {
+                    self.add_shake(shake, if is_special { 0.24 } else if heavy { 0.16 } else { 0.09 });
+                }
+                if flash_kind > 0 && (heavy || is_special || code == FLOAT_GUARD_BREAK || code == FLOAT_PERFECT) {
+                    let col = match flash_kind {
+                        2 => 0xffe88a,
+                        3 => 0xff2c48,
+                        4 => 0x7beeff,
+                        5 => 0xff5a2a,
+                        _ => 0xffffff,
+                    };
+                    self.add_flash(col, if is_special { 0.50 } else { 0.28 });
+                }
+
+                // Replicate hit/block sparks cleanly on the client
+                let (pcol, pcnt, pspd) = match code {
+                    FLOAT_BLOCK => (0x9ed8ff, 6, 55.0),
+                    FLOAT_GUARD_BREAK => (0xffd447, 14, 96.0),
+                    FLOAT_PERFECT => (0x7beeff, 10, 82.0),
+                    FLOAT_DODGE => (0x4ef08a, 4, 48.0),
+                    FLOAT_STAND => (0x4ef08a, 8, 60.0),
+                    _ if is_special => (0xffd447, 16, 105.0),
+                    _ if is_body => (0xffc857, 9, 75.0),
+                    _ if hit_me => (0xff4f64, 11, 85.0),
+                    _ => (0xfff4c2, 9, 75.0),
+                };
+                self.spawn_particles(128.0 + px_side as f32 * 10.0, py, pcol, pcnt, pspd);
+
+                if code != FLOAT_NONE {
+                    let (fcol, fscale) = match code {
+                        FLOAT_COUNTER => (0xffd447, 1),
+                        FLOAT_SPECIAL => (0xffd447, 2),
+                        FLOAT_BLOCK => (0x9ed8ff, 1),
+                        FLOAT_DODGE => (0x4ef08a, 1),
+                        FLOAT_PERFECT => (0x6ff0ff, 2),
+                        FLOAT_GUARD_BREAK => (0xffd447, 2),
+                        FLOAT_BODY => (0xffc857, 1),
+                        FLOAT_WRONG_SIDE => (0xff6b6b, 1),
+                        FLOAT_DOWN => (if hit_me { 0xff4f64 } else { 0xffd447 }, 2),
+                        FLOAT_STAND => (0x4ef08a, 2),
+                        FLOAT_FURY => (0xff6b35, 2),
+                        _ => (0xffd447, 1),
+                    };
+                    self.spawn_floater(128.0, fy, code, val, fcol, fscale);
+                }
+            } else if new_seq == 0 {
+                self.ev_seq = 0;
+            }
         }
     }
 }
@@ -2177,23 +2464,113 @@ mod tests {
         g.set_mode(MODE_LOCAL_2P, 0);
         g.setup_bout(0, true);
         g.state = GameState::Fight;
-        // P1 throws Left punch -> P2 dodging LEFT slips cleanly!
-        g.input(1, ACT_DODGE_L, true);
+        // P1 throws Left punch (0.14s windup in PvP) -> P2 dodging LEFT slips cleanly!
         g.input(0, ACT_PUNCH_L, true);
+        for _ in 0..4 {
+            g.tick(0.02);
+        }
+        g.input(1, ACT_DODGE_L, true);
         for _ in 0..10 {
-            g.tick(0.015);
+            g.tick(0.02);
         }
         assert_eq!(g.p2.hp, g.p2.max_hp);
 
         // Reset: P1 throws Left punch -> P2 dodging RIGHT eats hit!
         g.setup_bout(0, true);
         g.state = GameState::Fight;
-        g.input(1, ACT_DODGE_R, true);
         g.input(0, ACT_PUNCH_L, true);
+        for _ in 0..4 {
+            g.tick(0.02);
+        }
+        g.input(1, ACT_DODGE_R, true);
         for _ in 0..10 {
-            g.tick(0.015);
+            g.tick(0.02);
         }
         assert!(g.p2.hp < g.p2.max_hp);
+    }
+
+    #[test]
+    fn p2_can_rise_in_pvp_opp_down() {
+        let mut g = Game::new();
+        g.set_mode(MODE_ONLINE, 0);
+        g.setup_bout(0, true);
+        g.state = GameState::Fight;
+        g.p2.hp = 5.0;
+        g.apply_opp_damage(10.0, -1, false, false, false);
+        assert_eq!(g.state, GameState::OppDown);
+        assert_eq!(g.p2.knockdowns, 1);
+
+        // P2 mashes to get back up before count 10!
+        for _ in 0..12 {
+            if g.state != GameState::OppDown {
+                break;
+            }
+            g.input(1, ACT_SPECIAL, true);
+        }
+        assert_eq!(g.state, GameState::Fight);
+        assert!(g.p2.hp > 0.0);
+        assert_eq!(g.p2.action, FighterAction::Idle);
+    }
+
+    #[test]
+    fn snapshot_v3_replays_fx_events_for_p2() {
+        let mut server = Game::new();
+        server.set_mode(MODE_ONLINE, 0);
+        server.setup_bout(0, true);
+        server.state = GameState::Fight;
+        server.input(0, ACT_BODY_L, true);
+        for _ in 0..10 {
+            server.tick(0.02);
+        }
+        let snap = server.pack_snapshot();
+        assert_eq!(snap.len(), SNAP_LEN);
+        assert_eq!(snap[39], SNAP_PROTO_VER);
+        assert!(snap[40] > 0);
+
+        let mut client_p2 = Game::new();
+        client_p2.set_mode(MODE_ONLINE, 0);
+        client_p2.apply_snapshot_for_viewer(&snap, true);
+        assert!(client_p2.floaters.iter().any(|f| f.life > 0.0));
+        assert!(client_p2.particles.iter().any(|p| p.life > 0.0));
+        assert!(client_p2.shake_mag > 0.0);
+    }
+
+    #[test]
+    fn perfect_dodge_slows_rival_not_player() {
+        let mut g = Game::new();
+        g.setup_bout(0, true);
+        g.state = GameState::Fight;
+        g.p2.action = FighterAction::Telegraph;
+        g.p2.attack_type = AttackType::Upper;
+        g.p2.timer = 0.02;
+        g.p2.duration = 0.5;
+        g.p2.feinting = false;
+
+        g.input(0, ACT_DODGE_R, true);
+        g.tick(0.025);
+        assert!(g.slowmo_timer > 0.0);
+        assert_eq!(g.slowmo_owner, 0);
+        let p1_before = g.p1.timer;
+        let p2_before = g.p2.timer;
+        g.tick(0.05);
+        let p1_spent = p1_before - g.p1.timer;
+        let p2_spent = p2_before - g.p2.timer;
+        assert!(p1_spent > p2_spent * 2.0, "p1_spent={p1_spent} p2_spent={p2_spent}");
+    }
+
+    #[test]
+    fn feint_does_not_force_pedrada_double_combo() {
+        let mut g = Game::new();
+        g.setup_bout(0, true);
+        g.state = GameState::Fight;
+        g.p2.action = FighterAction::Telegraph;
+        g.p2.feinting = true;
+        g.p2.combo_left = 0;
+        g.p2.timer = 0.01;
+        g.p2.duration = 0.28;
+        g.tick(0.02);
+        assert!(!g.p2.feinting);
+        assert_eq!(g.p2.combo_left, 0);
     }
 
     #[test]

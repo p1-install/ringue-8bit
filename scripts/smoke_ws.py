@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RFC6455 WebSocket smoke test for ringue-server v2 (44-byte packets, roles, ping/pong)."""
+"""RFC6455 WebSocket smoke test for ringue-server v3 (52-byte packets, roles, FX events, ping/pong)."""
 import base64
 import json
 import os
@@ -87,7 +87,7 @@ def main():
                         roles[name] = msg["role"]
                     elif msg.get("t") == "pong" and msg.get("ts") == 123456:
                         got_pong = True
-                elif op == 2 and len(data) >= 44:
+                elif op == 2 and len(data) >= 52:
                     bins += 1
                     proto_ver = data[39]
             except socket.timeout:
@@ -95,18 +95,41 @@ def main():
         if bins >= 2 and len(roles) == 3 and got_pong:
             break
 
-    print("Roles:", roles, "Binary v2 snapshots:", bins, "proto:", proto_ver, "pong:", got_pong)
+    print("Roles:", roles, "Binary v3 snapshots:", bins, "proto:", proto_ver, "pong:", got_pong)
     assert roles == {"c1": "p1", "c2": "p2", "c3": "spec"}, roles
-    assert bins >= 1 and proto_ver == 2, f"Bad v2 snapshot! bins={bins} proto={proto_ver}"
+    assert bins >= 1 and proto_ver == 3, f"Bad v3 snapshot! bins={bins} proto={proto_ver}"
     assert got_pong, "Missing ping/pong echo!"
 
     ws_send_text(c3, json.dumps({"t": "emote", "e": 2}))
-    time.sleep(0.15)
-    ws_send_text(c1, json.dumps({"t": "input", "a": 8, "d": 1}))  # Body L
-    time.sleep(0.15)
+    # Wait until the server finishes the 1.45s intro and enters Fight (state == 2)
+    t_fight = time.time()
+    in_fight = False
+    while time.time() - t_fight < 3.0:
+        try:
+            f = ws_recv(c2)
+            if f and f[0] == 2 and len(f[1]) >= 52 and f[1][0] == 2:
+                in_fight = True
+                break
+        except socket.timeout:
+            pass
+    assert in_fight, "Room never transitioned from Intro to Fight!"
+
+    ws_send_text(c1, json.dumps({"t": "input", "a": 8, "d": 1}))  # Body L (0.16s PvP windup)
+    ev_seq = 0
+    t1 = time.time()
+    while time.time() - t1 < 1.2:
+        try:
+            f = ws_recv(c2)
+            if f and f[0] == 2 and len(f[1]) >= 52 and f[1][40] > 0:
+                ev_seq = f[1][40]
+                break
+        except socket.timeout:
+            pass
+    print("FX event seq received by P2:", ev_seq)
+    assert ev_seq > 0, "Expected FX event seq > 0 after P1 body shot!"
     for s in (c1, c2, c3):
         s.close()
-    print("MULTIPLAYER v2 SMOKE TEST PASSED!")
+    print("MULTIPLAYER v3 SMOKE TEST PASSED!")
 
 
 if __name__ == "__main__":

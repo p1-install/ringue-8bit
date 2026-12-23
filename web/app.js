@@ -28,7 +28,7 @@
   const SFX_FURY = 1 << 15;
   const SFX_FEINT = 1 << 16;
 
-  const SNAP_LEN = 40;
+  const SNAP_LEN = 48;
 
   const STATE_TITLE = 0;
   const STATE_INTRO = 1;
@@ -471,7 +471,7 @@
 
       if (wasm && ev.data instanceof ArrayBuffer && ev.data.byteLength >= 32) {
         const bytes = new Uint8Array(ev.data);
-        const snapLen = ev.data.byteLength >= SNAP_LEN + 4 ? SNAP_LEN : 28;
+        const snapLen = ev.data.byteLength >= SNAP_LEN + 4 ? SNAP_LEN : (ev.data.byteLength >= 44 ? 40 : 28);
         const snapPtr = wasm.game_net_buf_ptr();
         new Uint8Array(wasm.memory.buffer, snapPtr, snapLen).set(bytes.subarray(0, snapLen));
         wasm.game_apply_net(snapPtr, snapLen);
@@ -557,7 +557,10 @@
     const myStam = isP2View && wasm.game_p2_stamina ? wasm.game_p2_stamina() : wasm.game_p1_stamina();
     const stam = Math.max(0, Math.min(100, myStam));
     p1Stam.style.width = `${stam}%`;
-    p1Stam.classList.toggle('exhausted', !isP2View && wasm.game_p1_exhaust() !== 0);
+    const myExhaust = isP2View
+      ? (wasm.game_p2_exhaust ? wasm.game_p2_exhaust() !== 0 : false)
+      : (wasm.game_p1_exhaust() !== 0);
+    p1Stam.classList.toggle('exhausted', myExhaust);
 
     // Opponent Guard Zone & Fury Chips
     const oppGuardZone = wasm.game_p2_guard_zone
@@ -638,27 +641,41 @@
     setOverlay(ovPause, paused);
 
     if (st === STATE_INTRO) {
-      introMeta.textContent = mode === 1 ? 'DUELO LOCAL · P1 VS P2' : mode === 2 ? 'DUELO ONLINE' : `${meta.full} · ${meta.record}`;
+      introMeta.textContent = mode === 1
+        ? 'DUELO LOCAL · P1 VS P2'
+        : mode === 2
+          ? `${roomP1Name} VS ${roomP2Name}`
+          : `${meta.full} · ${meta.record}`;
       introMain.textContent = wasm.game_state_timer() > 0.55 ? `ROUND ${r}` : 'LUTE!';
       introMain.style.color = wasm.game_state_timer() > 0.55 ? '#f5b82e' : '#42e388';
-      introTip.textContent = mode === 0 ? meta.tip : 'Leia a guarda do rival e contra-ataque!';
+      introTip.textContent = mode === 0 ? meta.tip : 'Golpe no corpo fura defesa alta · siga a seta < >!';
     }
 
     if (st === STATE_OPP_DOWN || st === STATE_PLAYER_DOWN) {
       const rc = wasm.game_ref_count();
       const isP1Down = st === STATE_PLAYER_DOWN;
-      countCard.classList.toggle('red', isP1Down);
-      countCard.classList.toggle('green', !isP1Down);
-      countLabel.textContent = isP1Down ? 'VOCÊ CAIU!' : `${meta.name} NO CHÃO!`;
+      const isMyDown = mode === 2 ? (isP2View ? !isP1Down : isP1Down) : isP1Down;
+      const downName = mode === 1
+        ? (isP1Down ? 'P1' : 'P2')
+        : mode === 2
+          ? (isP1Down ? roomP1Name : roomP2Name)
+          : meta.name;
+      countCard.classList.toggle('red', isMyDown);
+      countCard.classList.toggle('green', !isMyDown);
+      countLabel.textContent = isMyDown ? 'VOCÊ CAIU!' : `${downName} NO CHÃO!`;
       countNum.textContent = rc === 0 ? '!' : String(Math.min(10, rc));
-      countNum.classList.toggle('danger', isP1Down);
-      mashWrap.style.display = isP1Down ? 'block' : 'none';
-      if (isP1Down) {
-        if (wasm.game_p1_round_kds() >= 3) {
+      countNum.classList.toggle('danger', isMyDown);
+      const showMash = mode === 1 ? true : isMyDown;
+      mashWrap.style.display = showMash ? 'block' : 'none';
+      if (showMash) {
+        const kdsDown = isP1Down ? wasm.game_p1_round_kds() : wasm.game_p2_round_kds();
+        if (kdsDown >= 3) {
           mashTip.textContent = '3 QUEDAS — NOCAUTE TÉCNICO!';
           mashFill.style.width = '0%';
         } else {
-          mashTip.textContent = 'Aperte ESPAÇO ou SOCO para levantar!';
+          mashTip.textContent = mode === 1 && !isP1Down
+            ? 'P2: aperte ENTER ou SOCO para levantar!'
+            : 'Aperte ESPAÇO ou SOCO para levantar!';
           mashFill.style.width = `${Math.min(100, wasm.game_mash())}%`;
         }
       }
@@ -669,10 +686,23 @@
 
     if (st !== lastState) {
       lastState = st;
-      if (st === STATE_WIN) {
+      if (mode === 2 && (st === STATE_WIN || st === STATE_CHAMPION || st === STATE_GAME_OVER)) {
+        const p2Won = st === STATE_GAME_OVER;
+        const winnerName = p2Won ? roomP2Name : roomP1Name;
+        const iWon = myRole === 'p2' ? p2Won : myRole === 'p1' ? !p2Won : true;
+        verdictCard.className = myRole === 'spec' || myRole === 'queue'
+          ? 'banner-card'
+          : (iWon ? 'banner-card green' : 'banner-card red');
+        verdictSub.textContent = wasm.game_round_time() <= 0 ? 'Por Decisão!' : 'Nocaute!';
+        verdictTitle.textContent = myRole === 'spec' || myRole === 'queue'
+          ? `${winnerName}!`
+          : (iWon ? 'Vitória' : 'Derrota');
+        verdictScore.textContent = `${roomP1Name} vs ${roomP2Name}`;
+        btnVerdictNext.textContent = 'Próxima em 3s...';
+      } else if (st === STATE_WIN) {
         verdictCard.className = 'banner-card green';
-        verdictSub.textContent = 'Nocaute!';
-        verdictTitle.textContent = 'Vitória';
+        verdictSub.textContent = mode === 1 ? 'P1 Venceu!' : 'Nocaute!';
+        verdictTitle.textContent = mode === 1 ? 'Vitória P1' : 'Vitória';
         verdictScore.textContent = `${String(score).padStart(5, '0')} PTS`;
         btnVerdictNext.textContent = mode === 0 && oppIdx + 1 < RIVAL_META.length ? 'Próximo Rival' : 'Revanche';
       } else if (st === STATE_CHAMPION) {
@@ -682,9 +712,9 @@
         verdictScore.textContent = `${String(score).padStart(5, '0')} PTS`;
         btnVerdictNext.textContent = 'Jogar de novo';
       } else if (st === STATE_GAME_OVER) {
-        verdictCard.className = 'banner-card red';
-        verdictSub.textContent = 'Fim de Luta';
-        verdictTitle.textContent = 'Derrota';
+        verdictCard.className = mode === 1 ? 'banner-card green' : 'banner-card red';
+        verdictSub.textContent = mode === 1 ? 'P2 Venceu!' : 'Fim de Luta';
+        verdictTitle.textContent = mode === 1 ? 'Vitória P2' : 'Derrota';
         verdictScore.textContent = `${String(score).padStart(5, '0')} PTS`;
         btnVerdictNext.textContent = 'Revanche';
       }
@@ -975,7 +1005,7 @@
     ensureAudio();
     if (!wasm) return;
     const st = wasm.game_state();
-    if (st === STATE_PLAYER_DOWN) {
+    if (st === STATE_PLAYER_DOWN || (st === STATE_OPP_DOWN && mode === 2 && myRole === 'p2')) {
       sendInput(0, ACT_SPECIAL, true);
       setTimeout(() => highlightAct(ACT_SPECIAL, false), 90);
       return;
@@ -1040,10 +1070,12 @@
     const ay = gp.axes[1] || 0;
     check('l', gp.buttons[14]?.pressed || ax < -0.5, ACT_DODGE_L);
     check('r', gp.buttons[15]?.pressed || ax > 0.5, ACT_DODGE_R);
-    check('d', gp.buttons[13]?.pressed || ay > 0.5 || gp.buttons[4]?.pressed, ACT_BLOCK);
-    check('x', gp.buttons[2]?.pressed || gp.buttons[0]?.pressed, ACT_PUNCH_L);
-    check('b', gp.buttons[1]?.pressed || gp.buttons[5]?.pressed, ACT_PUNCH_R);
-    check('y', gp.buttons[3]?.pressed || gp.buttons[9]?.pressed, ACT_SPECIAL);
+    check('d', gp.buttons[13]?.pressed || ay > 0.5 || gp.buttons[4]?.pressed || gp.buttons[6]?.pressed, ACT_BLOCK);
+    check('a', gp.buttons[0]?.pressed, ACT_PUNCH_L);
+    check('b', gp.buttons[1]?.pressed, ACT_PUNCH_R);
+    check('x', gp.buttons[2]?.pressed, ACT_BODY_L);
+    check('y', gp.buttons[3]?.pressed, ACT_BODY_R);
+    check('sp', gp.buttons[5]?.pressed || gp.buttons[7]?.pressed || gp.buttons[9]?.pressed, ACT_SPECIAL);
   }
 
   boot().catch((err) => {

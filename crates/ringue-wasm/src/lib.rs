@@ -302,6 +302,11 @@ pub extern "C" fn game_p2_guard_hp() -> f32 {
 }
 
 #[no_mangle]
+pub extern "C" fn game_p2_exhaust() -> u32 {
+    unsafe { (game_mut().p2.exhaust_timer > 0.0) as u32 }
+}
+
+#[no_mangle]
 pub extern "C" fn game_p2_fury() -> u32 {
     unsafe { game_mut().p2.fury as u32 }
 }
@@ -356,7 +361,8 @@ pub extern "C" fn game_apply_net(ptr: *const u8, len: u32) {
     }
     unsafe {
         let slice = core::slice::from_raw_parts(ptr, len as usize);
-        game_mut().apply_snapshot(slice);
+        let viewer_is_p2 = *VIEWER_ROLE.0.get() == 1;
+        game_mut().apply_snapshot_for_viewer(slice, viewer_is_p2);
     }
 }
 

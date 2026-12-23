@@ -678,31 +678,54 @@ fn draw_opponent_body(
             | FighterAction::Special
     ) {
         // Mirror left/right properly when a human opponent faces the viewer in PvP!
-        let raw_left = matches!(
-            p.attack_type,
-            AttackType::JabL | AttackType::HookR | AttackType::BodyL
-        ) || matches!(p.action, FighterAction::PunchL | FighterAction::BodyL);
+        let is_pvp_human = g.mode != MODE_ARCADE && p.action != FighterAction::Attack;
+        let is_left_hand = matches!(p.action, FighterAction::PunchL | FighterAction::BodyL)
+            || (p.action == FighterAction::Attack
+                && matches!(p.attack_type, AttackType::JabL | AttackType::HookR | AttackType::BodyL));
         let screen_left = if viewer_is_p2 || (g.mode != MODE_ARCADE) {
             // Opposing fighter's LEFT hand crosses to viewer's RIGHT side!
-            !raw_left
+            !is_left_hand
         } else {
-            raw_left
+            is_left_hand
         };
         let is_low = matches!(p.action, FighterAction::BodyL | FighterAction::BodyR)
             || p.attack_type.is_low();
-        let target_y = if is_low { oy + 24 } else { oy + 10 };
-        if screen_left {
-            lgx = ox - 12;
-            lgy = target_y;
-            lrx = 19;
-            lry = 19;
-            fb.ellipse_a(ox - 18, target_y - 16, 14, 24, glove_hi, 110);
+        let is_spec = p.action == FighterAction::Special;
+
+        if is_pvp_human && !p.hit_applied {
+            // Clear readable PvP windup: glove pulls back before impact + directional chevron!
+            if is_spec {
+                rgx = ox + sh_w + 10;
+                rgy = oy + 10;
+                lgy = torso_top + 6;
+                rrx = 14;
+                rry = 14;
+            } else if screen_left {
+                lgx = ox - sh_w - 16;
+                lgy = if is_low { torso_top + 34 } else { torso_top + 2 };
+                lrx = 13;
+                lry = 13;
+            } else {
+                rgx = ox + sh_w + 16;
+                rgy = if is_low { torso_top + 34 } else { torso_top + 2 };
+                rrx = 13;
+                rry = 13;
+            }
         } else {
-            rgx = ox + 12;
-            rgy = target_y;
-            rrx = 19;
-            rry = 19;
-            fb.ellipse_a(ox + 18, target_y - 16, 14, 24, glove_hi, 110);
+            let target_y = if is_low { oy + 24 } else { oy + 10 };
+            if screen_left {
+                lgx = ox - 12;
+                lgy = target_y;
+                lrx = 19;
+                lry = 19;
+                fb.ellipse_a(ox - 18, target_y - 16, 14, 24, glove_hi, 110);
+            } else {
+                rgx = ox + 12;
+                rgy = target_y;
+                rrx = 19;
+                rry = 19;
+                fb.ellipse_a(ox + 18, target_y - 16, 14, 24, glove_hi, 110);
+            }
         }
     } else {
         let gb = ((g.global_time * 5.8 + 0.8).sin() * 4.0).round() as i32;
@@ -778,6 +801,46 @@ fn draw_opponent_body(
             } else if safe > 0 {
                 fb.text(">", fx, fy + 16, 0x6ff0ff, 2, 1, Some(OUTLINE));
             }
+        }
+    }
+
+    // Readable PvP telegraph indicator during human punch windup!
+    let pvp_windup = g.mode != MODE_ARCADE
+        && alpha == 255
+        && !p.hit_applied
+        && matches!(
+            p.action,
+            FighterAction::PunchL
+                | FighterAction::PunchR
+                | FighterAction::BodyL
+                | FighterAction::BodyR
+                | FighterAction::Special
+        );
+    if pvp_windup {
+        let is_left_hand = matches!(p.action, FighterAction::PunchL | FighterAction::BodyL);
+        let is_low = matches!(p.action, FighterAction::BodyL | FighterAction::BodyR);
+        let is_spec = p.action == FighterAction::Special;
+        // Opponent's LEFT crosses to viewer's RIGHT -> flash appears on RIGHT, dodge LEFT (<)!
+        let on_right = is_left_hand || is_spec;
+        let fx = ox + if on_right { sh_w + 24 } else { -sh_w - 24 };
+        let fy = if is_spec {
+            oy - 10
+        } else if is_low {
+            torso_top + 30
+        } else {
+            hy - 4
+        };
+        let col = if is_spec {
+            0xff5a2a
+        } else if is_low {
+            0xffb703
+        } else {
+            GOLD_HI
+        };
+        fb.ellipse_out(fx, fy, 9, 9, col, OUTLINE, 255);
+        fb.text("!", fx + 1, fy - 4, 0xb01e00, 2, 1, None);
+        if !is_spec {
+            fb.text(if is_left_hand { "<" } else { ">" }, fx, fy + 14, 0x6ff0ff, 2, 1, Some(OUTLINE));
         }
     }
 

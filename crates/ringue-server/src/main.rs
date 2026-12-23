@@ -116,7 +116,7 @@ impl Room {
             + q
             + self.spectators.len();
         let msg = format!(
-            "{{\"t\":\"room\",\"code\":\"{}\",\"p1\":\"{}\",\"p2\":\"{}\",\"queue\":{},\"total\":{},\"proto\":2}}",
+            "{{\"t\":\"room\",\"code\":\"{}\",\"p1\":\"{}\",\"p2\":\"{}\",\"queue\":{},\"total\":{},\"proto\":3}}",
             self.code,
             escape_json(p1),
             escape_json(p2),
@@ -130,7 +130,7 @@ impl Room {
 
     fn send_role(&self, cid: u64, role: &str, tx: &Sender<OutMsg>) {
         let _ = tx.send(OutMsg::Text(format!(
-            "{{\"t\":\"role\",\"room\":\"{}\",\"cid\":{},\"role\":\"{}\",\"proto\":2}}",
+            "{{\"t\":\"role\",\"room\":\"{}\",\"cid\":{},\"role\":\"{}\",\"proto\":3}}",
             self.code, cid, role
         )));
     }
@@ -548,7 +548,7 @@ fn main() {
     let port = env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let addr = format!("0.0.0.0:{}", port);
     let listener = TcpListener::bind(&addr).expect("bind failed");
-    println!("Ringue 8-Bit multiplayer server v2 ouvindo em ws://{}", addr);
+    println!("Ringue 8-Bit multiplayer server v3 ouvindo em ws://{}", addr);
 
     let (tx, rx) = mpsc::channel::<ServerMsg>();
     thread::spawn(move || room_loop(rx));
