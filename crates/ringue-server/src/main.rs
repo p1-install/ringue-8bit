@@ -1,12 +1,14 @@
 mod ws;
 
-use ringue_core::{Game, GameState, MODE_ONLINE};
+use ringue_core::{Game, GameState, MODE_ONLINE, SNAP_LEN};
 use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+
+const RECONNECT_GRACE_SECS: f32 = 6.0;
 
 enum ServerMsg {
     Join {
@@ -41,6 +43,12 @@ struct ClientInfo {
     tx: Sender<OutMsg>,
 }
 
+struct GraceHold {
+    slot: u8, // 1 = p1, 2 = p2
+    name: String,
+    ttl: f32,
+}
+
 struct Room {
     code: String,
     game: Game,
@@ -48,6 +56,7 @@ struct Room {
     p2: Option<ClientInfo>,
     queue: VecDeque<ClientInfo>,
     spectators: HashMap<u64, ClientInfo>,
+    holds: Vec<GraceHold>,
     reset_timer: f32,
 }
 
@@ -62,6 +71,7 @@ impl Room {
             p2: None,
             queue: VecDeque::new(),
             spectators: HashMap::new(),
+            holds: Vec::new(),
             reset_timer: 0.0,
         }
     }
@@ -83,13 +93,30 @@ impl Room {
         out
     }
 
+    fn has_any_member(&self) -> bool {
+        !self.all_senders().is_empty() || !self.holds.is_empty()
+    }
+
     fn broadcast_roster(&self) {
-        let p1 = self.p1.as_ref().map(|c| c.name.as_str()).unwrap_or("");
-        let p2 = self.p2.as_ref().map(|c| c.name.as_str()).unwrap_or("");
+        let p1 = self
+            .p1
+            .as_ref()
+            .map(|c| c.name.as_str())
+            .or_else(|| self.holds.iter().find(|h| h.slot == 1).map(|h| h.name.as_str()))
+            .unwrap_or("");
+        let p2 = self
+            .p2
+            .as_ref()
+            .map(|c| c.name.as_str())
+            .or_else(|| self.holds.iter().find(|h| h.slot == 2).map(|h| h.name.as_str()))
+            .unwrap_or("");
         let q = self.queue.len();
-        let total = (self.p1.is_some() as usize) + (self.p2.is_some() as usize) + q + self.spectators.len();
+        let total = (self.p1.is_some() as usize)
+            + (self.p2.is_some() as usize)
+            + q
+            + self.spectators.len();
         let msg = format!(
-            "{{\"t\":\"room\",\"code\":\"{}\",\"p1\":\"{}\",\"p2\":\"{}\",\"queue\":{},\"total\":{}}}",
+            "{{\"t\":\"room\",\"code\":\"{}\",\"p1\":\"{}\",\"p2\":\"{}\",\"queue\":{},\"total\":{},\"proto\":2}}",
             self.code,
             escape_json(p1),
             escape_json(p2),
@@ -103,19 +130,23 @@ impl Room {
 
     fn send_role(&self, cid: u64, role: &str, tx: &Sender<OutMsg>) {
         let _ = tx.send(OutMsg::Text(format!(
-            "{{\"t\":\"role\",\"room\":\"{}\",\"cid\":{},\"role\":\"{}\"}}",
+            "{{\"t\":\"role\",\"room\":\"{}\",\"cid\":{},\"role\":\"{}\",\"proto\":2}}",
             self.code, cid, role
         )));
     }
 
+    fn slot_held(&self, slot: u8) -> bool {
+        self.holds.iter().any(|h| h.slot == slot)
+    }
+
     fn fill_slots(&mut self) {
-        if self.p1.is_none() {
+        if self.p1.is_none() && !self.slot_held(1) {
             if let Some(next) = self.queue.pop_front() {
                 self.send_role(next.cid, "p1", &next.tx);
                 self.p1 = Some(next);
             }
         }
-        if self.p2.is_none() {
+        if self.p2.is_none() && !self.slot_held(2) {
             if let Some(next) = self.queue.pop_front() {
                 self.send_role(next.cid, "p2", &next.tx);
                 self.p2 = Some(next);
@@ -133,16 +164,38 @@ impl Room {
             self.broadcast_roster();
             return;
         }
-        if pref_role == "p1" && self.p1.is_none() {
+
+        // Resume held slot if player reconnected within grace window!
+        if let Some(pos) = self
+            .holds
+            .iter()
+            .position(|h| h.name.eq_ignore_ascii_case(&info.name))
+        {
+            let h = self.holds.remove(pos);
+            if h.slot == 1 && self.p1.is_none() {
+                self.send_role(info.cid, "p1", &info.tx);
+                self.p1 = Some(info);
+                self.broadcast_roster();
+                return;
+            }
+            if h.slot == 2 && self.p2.is_none() {
+                self.send_role(info.cid, "p2", &info.tx);
+                self.p2 = Some(info);
+                self.broadcast_roster();
+                return;
+            }
+        }
+
+        if pref_role == "p1" && self.p1.is_none() && !self.slot_held(1) {
             self.send_role(info.cid, "p1", &info.tx);
             self.p1 = Some(info);
-        } else if pref_role == "p2" && self.p2.is_none() {
+        } else if pref_role == "p2" && self.p2.is_none() && !self.slot_held(2) {
             self.send_role(info.cid, "p2", &info.tx);
             self.p2 = Some(info);
-        } else if self.p1.is_none() {
+        } else if self.p1.is_none() && !self.slot_held(1) {
             self.send_role(info.cid, "p1", &info.tx);
             self.p1 = Some(info);
-        } else if self.p2.is_none() {
+        } else if self.p2.is_none() && !self.slot_held(2) {
             self.send_role(info.cid, "p2", &info.tx);
             self.p2 = Some(info);
         } else {
@@ -155,12 +208,32 @@ impl Room {
 
     fn remove_client(&mut self, cid: u64) {
         let mut changed = false;
+        let in_fight = matches!(
+            self.game.state,
+            GameState::Intro | GameState::Fight | GameState::OppDown | GameState::PlayerDown | GameState::RoundEnd
+        );
         if self.p1.as_ref().map(|c| c.cid) == Some(cid) {
-            self.p1 = None;
+            if let Some(old) = self.p1.take() {
+                if in_fight && self.p2.is_some() {
+                    self.holds.push(GraceHold {
+                        slot: 1,
+                        name: old.name,
+                        ttl: RECONNECT_GRACE_SECS,
+                    });
+                }
+            }
             changed = true;
         }
         if self.p2.as_ref().map(|c| c.cid) == Some(cid) {
-            self.p2 = None;
+            if let Some(old) = self.p2.take() {
+                if in_fight && self.p1.is_some() {
+                    self.holds.push(GraceHold {
+                        slot: 2,
+                        name: old.name,
+                        ttl: RECONNECT_GRACE_SECS,
+                    });
+                }
+            }
             changed = true;
         }
         let qlen = self.queue.len();
@@ -172,7 +245,9 @@ impl Room {
             changed = true;
         }
         if changed {
-            if self.p1.is_none() || self.p2.is_none() {
+            if (self.p1.is_none() && !self.slot_held(1))
+                || (self.p2.is_none() && !self.slot_held(2))
+            {
                 self.game.state = GameState::Title;
             }
             self.fill_slots();
@@ -189,17 +264,32 @@ impl Room {
     }
 
     fn tick(&mut self, dt: f32) {
+        // Expire reconnect grace holds if player didn't come back in time
+        if !self.holds.is_empty() {
+            let before = self.holds.len();
+            for h in self.holds.iter_mut() {
+                h.ttl -= dt;
+            }
+            self.holds.retain(|h| h.ttl > 0.0);
+            if self.holds.len() != before {
+                if self.p1.is_none() || self.p2.is_none() {
+                    self.game.state = GameState::Title;
+                }
+                self.fill_slots();
+                self.broadcast_roster();
+            }
+        }
+
         if self.p1.is_some() && self.p2.is_some() {
             let sfx = self.game.tick(dt);
             let snap = self.game.pack_snapshot();
-            let mut pkt = Vec::with_capacity(32);
+            let mut pkt = Vec::with_capacity(SNAP_LEN + 4);
             pkt.extend_from_slice(&snap);
             pkt.extend_from_slice(&sfx.to_le_bytes());
             for tx in self.all_senders() {
                 let _ = tx.send(OutMsg::Bin(pkt.clone()));
             }
 
-            // King of the Ring rotation + match_end announcement for Discord bot!
             if matches!(
                 self.game.state,
                 GameState::WinBout | GameState::Champion | GameState::GameOver
@@ -209,7 +299,11 @@ impl Room {
                     let n1 = self.p1.as_ref().map(|c| c.name.as_str()).unwrap_or("P1");
                     let n2 = self.p2.as_ref().map(|c| c.name.as_str()).unwrap_or("P2");
                     let (winner, loser) = if p2_won { (n2, n1) } else { (n1, n2) };
-                    let reason = if self.game.round_time <= 0.0 { "DECISAO" } else { "KO" };
+                    let reason = if self.game.round_time <= 0.0 {
+                        "DECISAO"
+                    } else {
+                        "KO"
+                    };
                     let ev = format!(
                         "{{\"t\":\"match_end\",\"room\":\"{}\",\"winner\":\"{}\",\"loser\":\"{}\",\"reason\":\"{}\",\"score\":{}}}",
                         self.code,
@@ -269,7 +363,7 @@ fn json_str<'a>(s: &'a str, key: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
-fn json_u32(s: &str, key: &str) -> Option<u32> {
+fn json_u64(s: &str, key: &str) -> Option<u64> {
     let needle = format!("\"{}\"", key);
     let idx = s.find(&needle)? + needle.len();
     let rest = s[idx..].trim_start();
@@ -277,7 +371,11 @@ fn json_u32(s: &str, key: &str) -> Option<u32> {
     let end = rest
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
-    rest[..end].parse::<u32>().ok()
+    rest[..end].parse::<u64>().ok()
+}
+
+fn json_u32(s: &str, key: &str) -> Option<u32> {
+    json_u64(s, key).map(|v| v as u32)
 }
 
 fn room_loop(rx: Receiver<ServerMsg>) {
@@ -290,14 +388,24 @@ fn room_loop(rx: Receiver<ServerMsg>) {
     loop {
         while let Ok(msg) = rx.try_recv() {
             match msg {
-                ServerMsg::Join { cid, room, name, pref_role, tx } => {
+                ServerMsg::Join {
+                    cid,
+                    room,
+                    name,
+                    pref_role,
+                    tx,
+                } => {
                     let code = room
                         .chars()
                         .filter(|c| c.is_ascii_alphanumeric())
                         .take(6)
                         .collect::<String>()
                         .to_ascii_uppercase();
-                    let code = if code.is_empty() { "RING".to_string() } else { code };
+                    let code = if code.is_empty() {
+                        "RING".to_string()
+                    } else {
+                        code
+                    };
                     if let Some(prev) = client_room.remove(&cid) {
                         if let Some(r) = rooms.get_mut(&prev) {
                             r.remove_client(cid);
@@ -329,7 +437,7 @@ fn room_loop(rx: Receiver<ServerMsg>) {
                     if let Some(code) = client_room.remove(&cid) {
                         let empty = if let Some(r) = rooms.get_mut(&code) {
                             r.remove_client(cid);
-                            r.all_senders().is_empty()
+                            !r.has_any_member()
                         } else {
                             false
                         };
@@ -345,8 +453,15 @@ fn room_loop(rx: Receiver<ServerMsg>) {
         let dt = now.duration_since(last).as_secs_f32().clamp(0.001, 0.05);
         last = now;
 
-        for room in rooms.values_mut() {
+        let mut expired_rooms = Vec::new();
+        for (code, room) in rooms.iter_mut() {
             room.tick(dt);
+            if !room.has_any_member() {
+                expired_rooms.push(code.clone());
+            }
+        }
+        for code in expired_rooms {
+            rooms.remove(&code);
         }
 
         let now = Instant::now();
@@ -407,7 +522,8 @@ fn handle_client(cid: u64, mut stream: TcpStream, server_tx: Sender<ServerMsg>) 
                         let _ = server_tx.send(ServerMsg::Emote { cid, code });
                     }
                     "ping" => {
-                        let _ = ws::write_text(&mut stream, "{\"t\":\"pong\"}");
+                        let ts = json_u64(&txt, "ts").unwrap_or(0);
+                        let _ = ws::write_text(&mut stream, &format!("{{\"t\":\"pong\",\"ts\":{}}}", ts));
                     }
                     _ => {}
                 }
@@ -432,7 +548,7 @@ fn main() {
     let port = env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let addr = format!("0.0.0.0:{}", port);
     let listener = TcpListener::bind(&addr).expect("bind failed");
-    println!("Ringue 8-Bit multiplayer server ouvindo em ws://{}", addr);
+    println!("Ringue 8-Bit multiplayer server v2 ouvindo em ws://{}", addr);
 
     let (tx, rx) = mpsc::channel::<ServerMsg>();
     thread::spawn(move || room_loop(rx));

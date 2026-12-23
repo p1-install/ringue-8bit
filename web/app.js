@@ -7,6 +7,8 @@
   const ACT_PUNCH_L = 4;
   const ACT_PUNCH_R = 5;
   const ACT_SPECIAL = 6;
+  const ACT_BODY_L = 8;
+  const ACT_BODY_R = 9;
 
   const SFX_BELL = 1 << 0;
   const SFX_WHOOSH = 1 << 1;
@@ -21,6 +23,12 @@
   const SFX_CROWD = 1 << 10;
   const SFX_WIN = 1 << 11;
   const SFX_LOSE = 1 << 12;
+  const SFX_PERFECT = 1 << 13;
+  const SFX_GUARD_BREAK = 1 << 14;
+  const SFX_FURY = 1 << 15;
+  const SFX_FEINT = 1 << 16;
+
+  const SNAP_LEN = 40;
 
   const STATE_TITLE = 0;
   const STATE_INTRO = 1;
@@ -33,9 +41,9 @@
   const STATE_GAME_OVER = 8;
 
   const RIVAL_META = [
-    { name: 'PEDRADA', full: 'JOÃO "PEDRADA"', record: '4-1-0', tip: 'Esquive no flash dourado e contra-ataque!' },
-    { name: 'RAIO', full: 'BRUNA "RAIO"', record: '11-0-0', tip: 'Ela manda duplos! Esquive os dois e puna.' },
-    { name: 'MARTELO', full: 'TITÃ "MARTELO"', record: '24-0-0', tip: 'Guarda alta! Use contra-ataques e gancho ★.' },
+    { name: 'PEDRADA', full: 'JOÃO "PEDRADA"', record: '4-1-0', tip: 'Guarda alta? Bata no corpo! Baixa? Na cabeça!' },
+    { name: 'RAIO', full: 'BRUNA "RAIO"', record: '11-0-0', tip: 'Cuidado com as fintas! Só esquive quando piscar !' },
+    { name: 'MARTELO', full: 'TITÃ "MARTELO"', record: '24-0-0', tip: 'Ele adapta a guarda! Alterne cabeça, corpo e esquiva perfeita.' },
   ];
 
   // --- DOM refs ---
@@ -48,6 +56,8 @@
 
   const loadingEl = document.getElementById('loading');
   const hudEl = document.getElementById('hud');
+  const p1Corner = document.getElementById('p1Corner');
+  const p2Corner = document.getElementById('p2Corner');
   const p1Name = document.getElementById('p1Name');
   const p2Name = document.getElementById('p2Name');
   const p1Hp = document.getElementById('p1Hp');
@@ -56,6 +66,8 @@
   const p2Hp = document.getElementById('p2Hp');
   const p2Trail = document.getElementById('p2Trail');
   const p2Guard = document.getElementById('p2Guard');
+  const p2Fury = document.getElementById('p2Fury');
+  const hudPing = document.getElementById('hudPing');
   const starEls = Array.from(document.querySelectorAll('#p1Stars .star'));
   const kdEls = [document.getElementById('kd1'), document.getElementById('kd2'), document.getElementById('kd3')];
   const hudRound = document.getElementById('hudRound');
@@ -292,6 +304,25 @@
     if (mask & SFX_LOSE) {
       [392, 349, 311, 233].forEach((n, i) => tone(n, n * 0.92, 0.22, 'sawtooth', 0.07, i * 0.14));
     }
+    if (mask & SFX_PERFECT) {
+      // Shimmering slow-mo perfect dodge chime!
+      tone(587, 1175, 0.18, 'sine', 0.14, 0);
+      tone(880, 1760, 0.24, 'triangle', 0.11, 0.03);
+      slap(0.14, 0.10, 2200, 1.5);
+    }
+    if (mask & SFX_GUARD_BREAK) {
+      // Glass/shield shatter crunch!
+      tone(220, 48, 0.22, 'sawtooth', 0.16, 0);
+      tone(920, 180, 0.16, 'square', 0.08, 0.02);
+      slap(0.20, 0.26, 1500, 0.6);
+    }
+    if (mask & SFX_FURY) {
+      tone(110, 220, 0.30, 'sawtooth', 0.12, 0);
+      tone(220, 110, 0.25, 'triangle', 0.10, 0.12);
+    }
+    if (mask & SFX_FEINT) {
+      slap(0.05, 0.06, 2100, 1.8);
+    }
   }
 
   function vibrate(level) {
@@ -309,6 +340,13 @@
   let selectedOpp = 0;
   let ws = null;
   let myRole = '';
+  let roomP1Name = 'P1';
+  let roomP2Name = 'P2';
+  let pingTimer = null;
+  let lastPingMs = -1;
+  let reconnectTries = 0;
+  let reconnectTimer = null;
+  let manualClose = false;
   let lastState = -1;
   let lastStars = -1;
   let lastSec = -1;
@@ -351,10 +389,29 @@
     wasm.game_input(playerIdx, act, down ? 1 : 0);
   }
 
-  function connectOnline() {
+  function stopPing() {
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    lastPingMs = -1;
+    hudPing.classList.remove('on');
+  }
+
+  function startPing() {
+    stopPing();
+    pingTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ t: 'ping', ts: Math.floor(performance.now()) }));
+      }
+    }, 2000);
+  }
+
+  function connectOnline(isRetry = false) {
     const url = (inWs.value || '').trim() || `ws://${location.hostname || 'localhost'}:8080`;
+    manualClose = false;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (!isRetry) reconnectTries = 0;
     if (ws) { try { ws.close(); } catch {} ws = null; }
-    netRole.textContent = `Conectando em ${url}...`;
+    stopPing();
+    netRole.textContent = isRetry ? `Reconectando (${reconnectTries}/3)...` : `Conectando em ${url}...`;
     try {
       ws = new WebSocket(url);
       ws.binaryType = 'arraybuffer';
@@ -364,20 +421,31 @@
     }
 
     ws.addEventListener('open', () => {
+      reconnectTries = 0;
       ws.send(JSON.stringify({
         t: 'join',
         room: (inRoom.value || 'RING').toUpperCase(),
         name: (inName.value || 'BOXEADOR').trim(),
-        role: urlRole || '',
+        role: urlRole || myRole || '',
       }));
+      startPing();
     });
 
     ws.addEventListener('message', (ev) => {
       if (typeof ev.data === 'string') {
         try {
           const msg = JSON.parse(ev.data);
-          if (msg.t === 'role') {
+          if (msg.t === 'pong' && typeof msg.ts === 'number') {
+            lastPingMs = Math.max(1, Math.round(performance.now() - msg.ts));
+            hudPing.textContent = `${lastPingMs} ms`;
+            hudPing.classList.add('on');
+            hudPing.classList.toggle('warn', lastPingMs >= 80 && lastPingMs < 150);
+            hudPing.classList.toggle('bad', lastPingMs >= 150);
+          } else if (msg.t === 'role') {
             myRole = msg.role;
+            if (wasm && wasm.game_set_viewer) {
+              wasm.game_set_viewer(myRole === 'p2' ? 1 : 0);
+            }
             const label = myRole === 'p1'
               ? 'Você: P1 (Canto Azul)'
               : myRole === 'p2'
@@ -389,8 +457,8 @@
               ? `${label} · vs ${urlVs}`
               : label;
           } else if (msg.t === 'room') {
-            p1Name.textContent = (msg.p1 || 'P1').toUpperCase().slice(0, 10);
-            p2Name.textContent = (msg.p2 || 'P2').toUpperCase().slice(0, 10);
+            roomP1Name = (msg.p1 || 'P1').toUpperCase().slice(0, 10);
+            roomP2Name = (msg.p2 || 'P2').toUpperCase().slice(0, 10);
             netRoomInfo.textContent = `Sala ${msg.code} · ${msg.p1 || '...'} vs ${msg.p2 || '...'} · Fila: ${msg.queue}`;
           } else if (msg.t === 'match_end') {
             netRole.textContent = `${msg.winner} venceu ${msg.loser} (${msg.reason})!`;
@@ -403,17 +471,33 @@
 
       if (wasm && ev.data instanceof ArrayBuffer && ev.data.byteLength >= 32) {
         const bytes = new Uint8Array(ev.data);
+        const snapLen = ev.data.byteLength >= SNAP_LEN + 4 ? SNAP_LEN : 28;
         const snapPtr = wasm.game_net_buf_ptr();
-        new Uint8Array(wasm.memory.buffer, snapPtr, 28).set(bytes.subarray(0, 28));
-        wasm.game_apply_net(snapPtr, 28);
-        const sfxMask = new DataView(ev.data).getUint32(28, true);
+        new Uint8Array(wasm.memory.buffer, snapPtr, snapLen).set(bytes.subarray(0, snapLen));
+        wasm.game_apply_net(snapPtr, snapLen);
+        const sfxMask = new DataView(ev.data).getUint32(snapLen, true);
         playSfxMask(sfxMask);
       }
     });
 
     ws.addEventListener('close', () => {
-      myRole = '';
-      netRole.textContent = 'Desconectado';
+      stopPing();
+      if (manualClose || mode !== 2) {
+        myRole = '';
+        if (wasm && wasm.game_set_viewer) wasm.game_set_viewer(0);
+        netRole.textContent = 'Desconectado';
+        return;
+      }
+      if (reconnectTries < 3) {
+        reconnectTries += 1;
+        const delay = reconnectTries * 1200;
+        netRole.textContent = `Conexão caiu · tentando em ${Math.round(delay / 1000)}s...`;
+        reconnectTimer = setTimeout(() => connectOnline(true), delay);
+      } else {
+        myRole = '';
+        if (wasm && wasm.game_set_viewer) wasm.game_set_viewer(0);
+        netRole.textContent = 'Desconectado';
+      }
     });
 
     ws.addEventListener('error', () => {
@@ -434,18 +518,30 @@
     hudEl.classList.toggle('visible', showHud);
     rivalCards.forEach((c) => c.classList.toggle('active', Number(c.getAttribute('data-opp')) === oppIdx));
 
-    // Name labels
+    // Symmetric P2 perspective swaps HUD slots so left = YOU, right = OPPONENT always!
+    const isP2View = mode === 2 && myRole === 'p2';
     if (mode === 1) {
+      p1Corner.textContent = 'P1';
+      p2Corner.textContent = 'P2';
       p1Name.textContent = 'P1';
       p2Name.textContent = 'P2';
-    } else if (mode === 0) {
+    } else if (mode === 2) {
+      p1Corner.textContent = isP2View ? 'P2' : 'P1';
+      p2Corner.textContent = isP2View ? 'P1' : 'P2';
+      p1Name.textContent = isP2View ? roomP2Name : roomP1Name;
+      p2Name.textContent = isP2View ? roomP1Name : roomP2Name;
+    } else {
+      p1Corner.textContent = 'P1';
+      p2Corner.textContent = 'RIVAL';
       p1Name.textContent = 'VOCÊ';
       p2Name.textContent = meta.name;
     }
 
-    // Bars + delayed damage trails
-    const h1 = Math.max(0, Math.min(100, (wasm.game_p1_hp() / Math.max(1, wasm.game_p1_max_hp())) * 100));
-    const h2 = Math.max(0, Math.min(100, (wasm.game_p2_hp() / Math.max(1, wasm.game_p2_max_hp())) * 100));
+    // Bars + delayed damage trails (swapped cleanly in P2 view!)
+    const hpRaw1 = wasm.game_p1_hp() / Math.max(1, wasm.game_p1_max_hp()) * 100;
+    const hpRaw2 = wasm.game_p2_hp() / Math.max(1, wasm.game_p2_max_hp()) * 100;
+    const h1 = Math.max(0, Math.min(100, isP2View ? hpRaw2 : hpRaw1));
+    const h2 = Math.max(0, Math.min(100, isP2View ? hpRaw1 : hpRaw2));
     p1Hp.style.width = `${h1}%`;
     p2Hp.style.width = `${h2}%`;
     p1Hp.classList.toggle('warn', h1 <= 45 && h1 > 22);
@@ -458,13 +554,37 @@
     p1Trail.style.width = `${Math.max(h1, trailP1)}%`;
     p2Trail.style.width = `${Math.max(h2, trailP2)}%`;
 
-    const stam = Math.max(0, Math.min(100, wasm.game_p1_stamina()));
+    const myStam = isP2View && wasm.game_p2_stamina ? wasm.game_p2_stamina() : wasm.game_p1_stamina();
+    const stam = Math.max(0, Math.min(100, myStam));
     p1Stam.style.width = `${stam}%`;
-    p1Stam.classList.toggle('exhausted', wasm.game_p1_exhaust() !== 0);
+    p1Stam.classList.toggle('exhausted', !isP2View && wasm.game_p1_exhaust() !== 0);
 
-    p2Guard.classList.toggle('on', mode === 0 && wasm.game_p2_guarding() !== 0);
+    // Opponent Guard Zone & Fury Chips
+    const oppGuardZone = wasm.game_p2_guard_zone
+      ? (isP2View ? wasm.game_p1_guard_zone() : wasm.game_p2_guard_zone())
+      : (wasm.game_p2_guarding() ? 1 : 0);
+    const oppGuardBroken = wasm.game_p2_guard_break
+      ? (isP2View ? wasm.game_p1_guard_break() !== 0 : wasm.game_p2_guard_break() !== 0)
+      : false;
+    const oppFury = wasm.game_p2_fury
+      ? (isP2View ? wasm.game_p1_fury() !== 0 : wasm.game_p2_fury() !== 0)
+      : false;
 
-    const kds = wasm.game_p2_kds();
+    if (oppGuardBroken) {
+      p2Guard.textContent = 'QUEBROU!';
+      p2Guard.className = 'guard-chip on broken';
+    } else if (oppGuardZone === 1) {
+      p2Guard.textContent = 'G. ALTA';
+      p2Guard.className = 'guard-chip on';
+    } else if (oppGuardZone === 2) {
+      p2Guard.textContent = 'G. BAIXA';
+      p2Guard.className = 'guard-chip on low';
+    } else {
+      p2Guard.className = 'guard-chip';
+    }
+    p2Fury.classList.toggle('on', oppFury);
+
+    const kds = isP2View ? wasm.game_p1_kds() : wasm.game_p2_kds();
     kdEls.forEach((el, i) => el.classList.toggle('on', i < kds));
 
     const stars = wasm.game_stars();
@@ -701,7 +821,7 @@
     }
   });
 
-  btnConnect.addEventListener('click', connectOnline);
+  btnConnect.addEventListener('click', () => connectOnline(false));
 
   btnCopyInvite.addEventListener('click', async () => {
     const code = (inRoom.value || 'RING').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'RING';
@@ -748,6 +868,10 @@
   });
 
   function goMenu() {
+    manualClose = true;
+    stopPing();
+    if (ws) { try { ws.close(); } catch {} ws = null; }
+    if (wasm && wasm.game_set_viewer) wasm.game_set_viewer(0);
     if (wasm) wasm.game_set_mode(mode === 2 ? 0 : mode, selectedOpp);
     if (mode === 2) {
       onlineDrawer.classList.remove('open');
@@ -773,17 +897,19 @@
     });
   });
 
-  // --- Keyboard (PC Solo & 2P Local) ---
+  // --- Keyboard (PC Solo & 2P Local with Head + Body punches!) ---
   const soloMap = {
     ArrowLeft: ACT_DODGE_L, KeyA: ACT_DODGE_L,
     ArrowRight: ACT_DODGE_R, KeyD: ACT_DODGE_R,
     ArrowDown: ACT_BLOCK, KeyS: ACT_BLOCK,
     KeyJ: ACT_PUNCH_L, KeyZ: ACT_PUNCH_L,
     KeyK: ACT_PUNCH_R, KeyX: ACT_PUNCH_R,
+    KeyU: ACT_BODY_L, KeyQ: ACT_BODY_L,
+    KeyI: ACT_BODY_R, KeyE: ACT_BODY_R,
     Space: ACT_SPECIAL, ArrowUp: ACT_SPECIAL, KeyW: ACT_SPECIAL, Enter: ACT_SPECIAL,
   };
-  const p1Map = { KeyA: ACT_DODGE_L, KeyD: ACT_DODGE_R, KeyS: ACT_BLOCK, KeyF: ACT_PUNCH_L, KeyG: ACT_PUNCH_R, KeyW: ACT_SPECIAL, Space: ACT_SPECIAL };
-  const p2Map = { ArrowLeft: ACT_DODGE_L, ArrowRight: ACT_DODGE_R, ArrowDown: ACT_BLOCK, KeyK: ACT_PUNCH_L, KeyL: ACT_PUNCH_R, ArrowUp: ACT_SPECIAL, Enter: ACT_SPECIAL };
+  const p1Map = { KeyA: ACT_DODGE_L, KeyD: ACT_DODGE_R, KeyS: ACT_BLOCK, KeyF: ACT_PUNCH_L, KeyG: ACT_PUNCH_R, KeyR: ACT_BODY_L, KeyT: ACT_BODY_R, KeyW: ACT_SPECIAL, Space: ACT_SPECIAL };
+  const p2Map = { ArrowLeft: ACT_DODGE_L, ArrowRight: ACT_DODGE_R, ArrowDown: ACT_BLOCK, KeyK: ACT_PUNCH_L, KeyL: ACT_PUNCH_R, KeyI: ACT_BODY_L, KeyO: ACT_BODY_R, ArrowUp: ACT_SPECIAL, Enter: ACT_SPECIAL };
 
   window.addEventListener('keydown', (e) => {
     if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
@@ -802,8 +928,13 @@
       return;
     }
 
-    const act = soloMap[e.code];
+    let act = soloMap[e.code];
     if (!act) return;
+    // Allow Shift+J/K for Body punches as an alternate muscle-memory shortcut!
+    if (e.shiftKey) {
+      if (act === ACT_PUNCH_L) act = ACT_BODY_L;
+      else if (act === ACT_PUNCH_R) act = ACT_BODY_R;
+    }
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat && act !== ACT_BLOCK) return;
     sendInput(0, act, true);
@@ -880,7 +1011,13 @@
     if (!d.triggered && wasm && wasm.game_state() === STATE_FIGHT) {
       const rect = canvas.getBoundingClientRect();
       const rx = (e.clientX - rect.left) / rect.width;
-      const act = rx < 0.38 ? ACT_PUNCH_L : rx > 0.62 ? ACT_PUNCH_R : ACT_SPECIAL;
+      const ry = (e.clientY - rect.top) / rect.height;
+      const isLow = ry > 0.54;
+      const act = (rx > 0.38 && rx < 0.62 && wasm.game_stars() > 0 && !isLow)
+        ? ACT_SPECIAL
+        : isLow
+          ? (rx < 0.5 ? ACT_BODY_L : ACT_BODY_R)
+          : (rx < 0.5 ? ACT_PUNCH_L : ACT_PUNCH_R);
       sendInput(0, act, true);
       setTimeout(() => highlightAct(act, false), 100);
     }

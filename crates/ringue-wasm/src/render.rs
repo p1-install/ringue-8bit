@@ -36,7 +36,6 @@ impl Framebuffer {
             self.data[idx + 2] = sb as u8;
             self.data[idx + 3] = 255;
         } else {
-            // Proper source-over alpha blending on transparent framebuffer!
             let sa = alpha as u32;
             let da = self.data[idx + 3] as u32;
             if da == 0 {
@@ -48,9 +47,12 @@ impl Framebuffer {
                 let inv = 255 - sa;
                 let out_a = sa + (da * inv) / 255;
                 if out_a > 0 {
-                    self.data[idx] = ((sr * sa + self.data[idx] as u32 * da * inv / 255) / out_a) as u8;
-                    self.data[idx + 1] = ((sg * sa + self.data[idx + 1] as u32 * da * inv / 255) / out_a) as u8;
-                    self.data[idx + 2] = ((sb * sa + self.data[idx + 2] as u32 * da * inv / 255) / out_a) as u8;
+                    self.data[idx] =
+                        ((sr * sa + self.data[idx] as u32 * da * inv / 255) / out_a) as u8;
+                    self.data[idx + 1] =
+                        ((sg * sa + self.data[idx + 1] as u32 * da * inv / 255) / out_a) as u8;
+                    self.data[idx + 2] =
+                        ((sb * sa + self.data[idx + 2] as u32 * da * inv / 255) / out_a) as u8;
                     self.data[idx + 3] = out_a.min(255) as u8;
                 }
             }
@@ -73,7 +75,6 @@ impl Framebuffer {
         }
     }
 
-    /// Rounded rectangle with optional alpha (gives organic 16-bit SNES shapes).
     pub fn rrect_a(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32, alpha: u8) {
         if w <= 2 || h <= 2 {
             self.rect_a(x, y, w, h, color, alpha);
@@ -113,12 +114,30 @@ impl Framebuffer {
         }
     }
 
-    pub fn ellipse_out(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, color: u32, outline: u32, alpha: u8) {
+    pub fn ellipse_out(
+        &mut self,
+        cx: i32,
+        cy: i32,
+        rx: i32,
+        ry: i32,
+        color: u32,
+        outline: u32,
+        alpha: u8,
+    ) {
         self.ellipse_a(cx, cy, rx + 1, ry + 1, outline, alpha);
         self.ellipse_a(cx, cy, rx, ry, color, alpha);
     }
 
-    pub fn line_a(&mut self, mut x0: i32, mut y0: i32, x1: i32, y1: i32, color: u32, thick: i32, alpha: u8) {
+    pub fn line_a(
+        &mut self,
+        mut x0: i32,
+        mut y0: i32,
+        x1: i32,
+        y1: i32,
+        color: u32,
+        thick: i32,
+        alpha: u8,
+    ) {
         let dx = (x1 - x0).abs();
         let sx = if x0 < x1 { 1 } else { -1 };
         let dy = -(y1 - y0).abs();
@@ -141,7 +160,16 @@ impl Framebuffer {
         }
     }
 
-    pub fn text(&mut self, s: &str, x: i32, y: i32, color: u32, scale: i32, align: u8, shadow: Option<u32>) {
+    pub fn text(
+        &mut self,
+        s: &str,
+        x: i32,
+        y: i32,
+        color: u32,
+        scale: i32,
+        align: u8,
+        shadow: Option<u32>,
+    ) {
         let count = s.chars().count() as i32;
         let tw = (count * 5 * scale - scale).max(0);
         let sx = match align {
@@ -150,7 +178,6 @@ impl Framebuffer {
             _ => x,
         };
         if let Some(sh) = shadow {
-            // 1px full arcade outline around pop-up combat text
             for ox in [-1, 0, 1] {
                 for oy in [-1, 0, 1] {
                     if ox == 0 && oy == 0 {
@@ -162,7 +189,13 @@ impl Framebuffer {
                         for r in 0..5 {
                             for c in 0..4 {
                                 if (g[r] & (1 << (3 - c))) != 0 {
-                                    self.rect(gx + c * scale, y + r as i32 * scale + oy, scale, scale, sh);
+                                    self.rect(
+                                        gx + c * scale,
+                                        y + r as i32 * scale + oy,
+                                        scale,
+                                        scale,
+                                        sh,
+                                    );
                                 }
                             }
                         }
@@ -184,7 +217,57 @@ impl Framebuffer {
     }
 }
 
-pub fn render_game(fb: &mut Framebuffer, g: &Game, transparent_bg: bool) {
+/// Visual palette for whoever is standing across from the viewer.
+#[derive(Clone, Copy)]
+struct OppPalette {
+    skin: u32,
+    skin_hi: u32,
+    skin_dark: u32,
+    hair: u32,
+    shorts: u32,
+    shorts_dark: u32,
+    trim: u32,
+    gloves: u32,
+    glove_hi: u32,
+    glove_dark: u32,
+    style: BoxerStyle,
+}
+
+fn opp_palette(g: &Game, viewer_is_p2: bool) -> OppPalette {
+    if viewer_is_p2 {
+        // P2 is looking across the ring at P1 (Blue Corner challenger!)
+        OppPalette {
+            skin: 0xd9996d,
+            skin_hi: 0xf4c49c,
+            skin_dark: 0x9c5e3a,
+            hair: 0x221916,
+            shorts: 0x1c56d9,
+            shorts_dark: 0x10358f,
+            trim: GOLD,
+            gloves: 0xe63946,
+            glove_hi: 0xff808b,
+            glove_dark: 0x8f1a24,
+            style: BoxerStyle::Pedrada,
+        }
+    } else {
+        let d = g.profile();
+        OppPalette {
+            skin: d.skin,
+            skin_hi: d.skin_hi,
+            skin_dark: d.skin_dark,
+            hair: d.hair,
+            shorts: d.shorts,
+            shorts_dark: d.shorts_dark,
+            trim: d.trim,
+            gloves: d.gloves,
+            glove_hi: d.glove_hi,
+            glove_dark: d.glove_dark,
+            style: d.style,
+        }
+    }
+}
+
+pub fn render_game(fb: &mut Framebuffer, g: &Game, transparent_bg: bool, viewer_is_p2: bool) {
     if transparent_bg {
         fb.clear_transparent();
     } else {
@@ -199,18 +282,24 @@ pub fn render_game(fb: &mut Framebuffer, g: &Game, transparent_bg: bool) {
         sy = ((t * 1.41).cos() * g.shake_mag * 0.95).round() as i32;
     }
 
-    // Subtle animated overhead spotlight pulse directly onto the fighters' mat
     let pulse = 0.04 + (g.global_time * 2.2).sin() * 0.015 + g.crowd_excite * 0.05;
     fb.ellipse_a(160 + sx, 198 + sy, 74, 18, GOLD_HI, (pulse * 255.0) as u8);
 
-    // Subtle ambient stadium sparkles floating in air
+    // Perfect Dodge cyan slow-mo tint!
+    if g.slowmo_timer > 0.0 {
+        fb.rect_a(0, 0, W as i32, H as i32, 0x3ae0ff, 34);
+    }
+
     draw_air_dust(fb, g, sx, sy);
 
+    let (fg, bg) = if viewer_is_p2 { (&g.p2, &g.p1) } else { (&g.p1, &g.p2) };
+    let pal = opp_palette(g, viewer_is_p2);
+
     if g.state == GameState::Title {
-        draw_opponent(fb, g, sx, sy + 6, true);
+        draw_opponent(fb, g, bg, pal, sx, sy + 6, true, viewer_is_p2);
     } else {
-        draw_opponent(fb, g, sx, sy, false);
-        draw_player(fb, g, sx, sy);
+        draw_opponent(fb, g, bg, pal, sx, sy, false, viewer_is_p2);
+        draw_player(fb, g, fg, sx, sy, viewer_is_p2);
     }
 
     draw_particles(fb, g, sx, sy);
@@ -243,7 +332,6 @@ fn draw_fallback_arena(fb: &mut Framebuffer, g: &Game) {
     fb.rect(0, 90, W as i32, 84, mid);
     fb.rect(0, 174, W as i32, 66, mat);
     fb.rect(0, 174, W as i32, 2, 0xd8d0c0);
-    // Ropes
     fb.rect(0, 138, W as i32, 3, 0xe63946);
     fb.rect(0, 152, W as i32, 3, 0xf2ece0);
     fb.rect(0, 166, W as i32, 3, 0x2b7fff);
@@ -262,21 +350,44 @@ fn draw_boxing_glove(
     wrist_dir: i32,
     alpha: u8,
 ) {
-    // Cuff / tape wrist
-    let cuff_y = if wrist_dir >= 0 { cy + ry - 2 } else { cy - ry - 4 };
+    let cuff_y = if wrist_dir >= 0 {
+        cy + ry - 2
+    } else {
+        cy - ry - 4
+    };
     fb.rrect_out(cx - (rx - 2), cuff_y, (rx - 2) * 2, 6, 0xf0eadb, outline, alpha);
     fb.rect_a(cx - (rx - 2), cuff_y + 4, (rx - 2) * 2, 2, 0xc0b7a4, alpha);
-    // Padded glove body
     fb.ellipse_out(cx, cy, rx, ry, base, outline, alpha);
-    // Deep lower shadow crescent
-    fb.ellipse_a(cx + 1, cy + (ry / 3), (rx - 2).max(2), (ry / 2).max(2), dark, alpha);
-    // Inner main fill to carve crescent
-    fb.ellipse_a(cx - 1, cy - 1, (rx - 2).max(2), (ry - 2).max(2), base, alpha);
-    // Thumb tuck
-    let tx = if cx < 160 { cx + rx - 3 } else { cx - rx + 3 };
+    fb.ellipse_a(
+        cx + 1,
+        cy + (ry / 3),
+        (rx - 2).max(2),
+        (ry / 2).max(2),
+        dark,
+        alpha,
+    );
+    fb.ellipse_a(
+        cx - 1,
+        cy - 1,
+        (rx - 2).max(2),
+        (ry - 2).max(2),
+        base,
+        alpha,
+    );
+    let tx = if cx < 160 {
+        cx + rx - 3
+    } else {
+        cx - rx + 3
+    };
     fb.ellipse_out(tx, cy + 2, (rx / 3).max(2), (ry / 2).max(2), dark, outline, alpha);
-    // Specular overhead spotlight highlight
-    fb.ellipse_a(cx - (rx / 3), cy - (ry / 3), (rx / 2).max(2), (ry / 3).max(2), hi, alpha);
+    fb.ellipse_a(
+        cx - (rx / 3),
+        cy - (ry / 3),
+        (rx / 2).max(2),
+        (ry / 3).max(2),
+        hi,
+        alpha,
+    );
     fb.rect_a(cx - (rx / 3), cy - (ry / 2), (rx / 3).max(2), 2, WHITE, alpha);
 }
 
@@ -286,14 +397,37 @@ fn draw_dizzy_stars(fb: &mut Framebuffer, cx: i32, cy: i32, count: usize, t: f32
         let sx = cx + (ang.cos() * 20.0) as i32;
         let sy = cy + (ang.sin() * 6.0) as i32;
         fb.rrect_out(sx - 3, sy - 1, 7, 3, GOLD_HI, OUTLINE, 255);
-        fb.rrect_out(sx - 1, sy - 3, 3, 7, if i % 2 == 0 { GOLD } else { WHITE }, OUTLINE, 255);
+        fb.rrect_out(
+            sx - 1,
+            sy - 3,
+            3,
+            7,
+            if i % 2 == 0 { GOLD } else { WHITE },
+            OUTLINE,
+            255,
+        );
     }
 }
 
-fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u8, title_mode: bool) {
-    let d = g.profile();
-    let p = &g.p2;
+fn draw_opponent_body(
+    fb: &mut Framebuffer,
+    g: &Game,
+    p: &Fighter,
+    d: OppPalette,
+    ox: i32,
+    oy: i32,
+    alpha: u8,
+    title_mode: bool,
+    viewer_is_p2: bool,
+) {
     let is_hit = p.hit_flash > 0.0 && alpha == 255;
+
+    // Fiery aura ring when opponent enters low-HP FURY mode!
+    if p.fury && alpha == 255 {
+        let pulse = ((g.global_time * 12.0).sin() * 5.0).round() as i32;
+        fb.ellipse_a(ox, oy - 34, 46 + pulse, 56 + pulse, 0xff4518, 42);
+        fb.ellipse_a(ox, oy - 34, 38 + pulse / 2, 46 + pulse / 2, 0xffa030, 32);
+    }
 
     let skin = if is_hit { 0xfff1d4 } else { d.skin };
     let skin_hi = if is_hit { WHITE } else { d.skin_hi };
@@ -304,138 +438,127 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
     let glove_hi = if is_hit { WHITE } else { d.glove_hi };
     let glove_d = if is_hit { GOLD } else { d.glove_dark };
 
-    // Silhouette proportions per boxer
     let (sh_w, waist_w, torso_h) = match d.style {
         BoxerStyle::Martelo => (36, 25, 42),
         BoxerStyle::Raio => (28, 19, 38),
         BoxerStyle::Pedrada => (32, 22, 40),
     };
 
-    // Subtle footwork bounce
     let step = if p.action == FighterAction::Idle {
         ((g.global_time * 5.2).sin() * 2.5).round() as i32
     } else {
         0
     };
 
-    // --- Legs & Boxing Boots (grounded onto mat at oy + 42) ---
+    // --- Legs & Boots ---
     let lx = ox - 15 - step.abs() / 2;
     let rx = ox + 15 + step.abs() / 2;
-    // Left thigh & calf
     fb.rrect_out(lx - 7, oy + 4, 15, 22, skin, OUTLINE, alpha);
     fb.rect_a(lx - 7, oy + 4, 4, 21, skin_d, alpha);
     fb.rect_a(lx + 4, oy + 5, 3, 18, skin_hi, alpha);
-    // Right thigh & calf
     fb.rrect_out(rx - 8, oy + 4, 15, 22, skin, OUTLINE, alpha);
     fb.rect_a(rx + 3, oy + 4, 4, 21, skin_d, alpha);
     fb.rect_a(rx - 7, oy + 5, 3, 18, skin_hi, alpha);
-    // Left boot
     fb.rrect_out(lx - 10, oy + 24, 19, 13, 0x20222d, OUTLINE, alpha);
     fb.rect_a(lx - 10, oy + 24, 19, 4, d.trim, alpha);
-    fb.rect_a(lx - 4, oy + 28, 5, 6, 0xeee6d8, alpha); // laces
-    fb.rect_a(lx - 10, oy + 34, 19, 3, 0x0e0c12, alpha); // sole
-    // Right boot
+    fb.rect_a(lx - 4, oy + 28, 5, 6, 0xeee6d8, alpha);
+    fb.rect_a(lx - 10, oy + 34, 19, 3, 0x0e0c12, alpha);
     fb.rrect_out(rx - 9, oy + 24, 19, 13, 0x20222d, OUTLINE, alpha);
     fb.rect_a(rx - 9, oy + 24, 19, 4, d.trim, alpha);
-    fb.rect_a(rx - 1, oy + 28, 5, 6, 0xeee6d8, alpha); // laces
-    fb.rect_a(rx - 9, oy + 34, 19, 3, 0x0e0c12, alpha); // sole
+    fb.rect_a(rx - 1, oy + 28, 5, 6, 0xeee6d8, alpha);
+    fb.rect_a(rx - 9, oy + 34, 19, 3, 0x0e0c12, alpha);
 
-    // --- Boxing Trunks / Championship Waistband ---
+    // --- Trunks ---
     fb.rrect_out(ox - waist_w - 3, oy - 13, (waist_w + 3) * 2, 24, shorts, OUTLINE, alpha);
-    // Side leg shading
     fb.rect_a(ox - waist_w - 3, oy - 9, 5, 19, shorts_d, alpha);
     fb.rect_a(ox + waist_w - 2, oy - 9, 5, 19, shorts_d, alpha);
-    // Side trim stripes
     fb.rect_a(ox - waist_w, oy - 8, 3, 18, d.trim, alpha);
     fb.rect_a(ox + waist_w - 3, oy - 8, 3, 18, d.trim, alpha);
-    // Center slit crease
     fb.rect_a(ox - 2, oy + 2, 4, 9, shorts_d, alpha);
-    // Thick waistband
-    fb.rrect_out(ox - waist_w - 2, oy - 18, (waist_w + 2) * 2, 8, if d.style == BoxerStyle::Martelo { GOLD } else { d.trim }, OUTLINE, alpha);
-    // Center belt emblem
-    fb.rrect_out(ox - 8, oy - 19, 16, 10, if d.style == BoxerStyle::Martelo { GOLD_HI } else { WHITE }, OUTLINE, alpha);
+    fb.rrect_out(
+        ox - waist_w - 2,
+        oy - 18,
+        (waist_w + 2) * 2,
+        8,
+        if d.style == BoxerStyle::Martelo { GOLD } else { d.trim },
+        OUTLINE,
+        alpha,
+    );
+    fb.rrect_out(
+        ox - 8,
+        oy - 19,
+        16,
+        10,
+        if d.style == BoxerStyle::Martelo { GOLD_HI } else { WHITE },
+        OUTLINE,
+        alpha,
+    );
     if d.style == BoxerStyle::Martelo {
         fb.rect_a(ox - 4, oy - 16, 8, 4, 0xc82a38, alpha);
     }
 
-    // --- Tapered Muscular Torso ---
+    // --- Torso ---
     let torso_top = oy - 16 - torso_h;
-    // Lower abs taper
     fb.rrect_out(ox - waist_w + 1, torso_top + 18, (waist_w - 1) * 2, torso_h - 14, skin, OUTLINE, alpha);
-    // Broad chest & deltoids
     fb.rrect_out(ox - sh_w, torso_top + 2, sh_w * 2, 26, skin, OUTLINE, alpha);
-    // Rounded shoulder caps (deltoids!)
     fb.ellipse_out(ox - sh_w + 4, torso_top + 11, 11, 10, skin, OUTLINE, alpha);
     fb.ellipse_out(ox + sh_w - 4, torso_top + 11, 11, 10, skin, OUTLINE, alpha);
-    // Re-fill chest interior smoothly to erase inner shoulder seams
     fb.rrect_a(ox - sh_w + 4, torso_top + 3, (sh_w - 4) * 2, 24, skin, alpha);
     fb.rrect_a(ox - waist_w + 2, torso_top + 18, (waist_w - 2) * 2, torso_h - 15, skin, alpha);
-    // Warm overhead rim highlights on collarbones & shoulders
     fb.rect_a(ox - sh_w + 2, torso_top + 3, 18, 4, skin_hi, alpha);
     fb.rect_a(ox + sh_w - 20, torso_top + 3, 18, 4, skin_hi, alpha);
-    // Pecs & shading
     fb.rrect_a(ox - sh_w + 10, torso_top + 12, sh_w - 12, 9, skin_hi, alpha);
     fb.rrect_a(ox + 2, torso_top + 12, sh_w - 12, 9, skin_hi, alpha);
     fb.rect_a(ox - sh_w + 9, torso_top + 20, sh_w - 11, 2, skin_d, alpha);
     fb.rect_a(ox + 2, torso_top + 20, sh_w - 11, 2, skin_d, alpha);
-    // Sternum + 4-pack abs lines
     fb.rect_a(ox - 1, torso_top + 11, 2, 26, skin_d, alpha);
     fb.rect_a(ox - 8, torso_top + 26, 16, 1, skin_d, alpha);
     fb.rect_a(ox - 7, torso_top + 31, 14, 1, skin_d, alpha);
-    // Side obliques shadow
     fb.rect_a(ox - sh_w + 2, torso_top + 15, 4, 12, skin_d, alpha);
     fb.rect_a(ox + sh_w - 6, torso_top + 15, 4, 12, skin_d, alpha);
     fb.rect_a(ox - waist_w + 2, torso_top + 24, 3, 13, skin_d, alpha);
     fb.rect_a(ox + waist_w - 5, torso_top + 24, 3, 13, skin_d, alpha);
 
-    // --- Neck & Head ---
+    // --- Head ---
     let hx = ox + if is_hit { p.hit_side as i32 * 5 } else { 0 };
     let hy = torso_top - 16 + if is_hit { -2 } else { 0 };
     fb.rrect_out(ox - 8, torso_top - 5, 16, 10, skin_d, OUTLINE, alpha);
     fb.rect_a(ox - 5, torso_top - 2, 10, 5, skin, alpha);
-
-    // Ears
     fb.ellipse_out(hx - 16, hy + 1, 4, 6, skin_d, OUTLINE, alpha);
     fb.ellipse_out(hx + 16, hy + 1, 4, 6, skin_d, OUTLINE, alpha);
-    // Sculpted jaw & cranium
     fb.ellipse_out(hx, hy - 1, 15, 17, skin, OUTLINE, alpha);
     fb.rrect_a(hx - 13, hy + 2, 26, 12, skin, alpha);
     fb.rrect_a(hx - 10, hy + 10, 20, 6, skin_d, alpha);
     fb.ellipse_a(hx - 4, hy - 8, 8, 5, skin_hi, alpha);
 
-    // Distinct hair / beard / headband per boxer
     match d.style {
         BoxerStyle::Pedrada => {
             fb.rrect_out(hx - 15, hy - 20, 30, 10, d.hair, OUTLINE, alpha);
             fb.rrect_out(hx - 11, hy - 24, 20, 6, d.hair, OUTLINE, alpha);
             fb.rect_a(hx - 9, hy - 22, 12, 2, 0x4b3328, alpha);
-            // Subtle jaw shadow instead of heavy box mustache
-            fb.rect_a(hx - 10, hy + 10, 20, 4, skin_d, alpha);
+            if !viewer_is_p2 {
+                fb.rect_a(hx - 10, hy + 10, 20, 4, skin_d, alpha);
+            }
         }
         BoxerStyle::Raio => {
-            // Swept purple hair high above brow so eyes stay crisp!
             fb.ellipse_out(hx, hy - 14, 16, 8, d.hair, OUTLINE, alpha);
-            // Ponytail swinging dynamically
             let tail = ((g.global_time * 10.0).sin() * 4.0) as i32;
             fb.ellipse_out(hx + 17, hy - 12 + tail / 2, 7, 10, d.hair, OUTLINE, alpha);
-            // Cyan headband + flying ribbons sitting cleanly on forehead
             fb.rrect_out(hx - 16, hy - 12, 32, 4, d.trim, OUTLINE, alpha);
             fb.rect_a(hx - 14, hy - 11, 22, 1, 0xbcf7ff, alpha);
             fb.rrect_out(hx + 15, hy - 11 + tail, 10, 3, d.trim, OUTLINE, alpha);
             fb.rrect_out(hx + 21, hy - 8 + tail, 8, 3, d.trim, OUTLINE, alpha);
         }
         BoxerStyle::Martelo => {
-            // Clean fade haircut
             fb.rrect_out(hx - 15, hy - 19, 30, 8, d.hair, OUTLINE, alpha);
             fb.rect_a(hx - 11, hy - 18, 16, 2, 0x3b3030, alpha);
-            // Full menacing champion beard framing chin
             fb.rrect_out(hx - 14, hy + 5, 28, 10, d.hair, OUTLINE, alpha);
             fb.rect_a(hx - 9, hy + 6, 18, 3, skin, alpha);
             fb.rect_a(hx - 5, hy + 12, 10, 2, 0x382a2a, alpha);
         }
     }
 
-    // Expressive eyes, brows, nose & mouth
+    // --- Facial Expressions ---
     let nose_y = hy + 2;
     if p.action == FighterAction::Stun || is_hit || p.action == FighterAction::Hit {
         fb.line_a(hx - 9, hy - 4, hx - 5, hy, OUTLINE, 2, alpha);
@@ -444,26 +567,23 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
         fb.line_a(hx + 9, hy - 4, hx + 5, hy, OUTLINE, 2, alpha);
         fb.rrect_out(hx - 6, hy + 6, 12, 5, 0x451218, OUTLINE, alpha);
         fb.rect_a(hx - 4, hy + 7, 8, 2, WHITE, alpha);
-    } else if p.action == FighterAction::Telegraph {
+    } else if (p.action == FighterAction::Telegraph && !p.feinting) || p.fury {
         fb.rect_a(hx - 9, hy - 3, 6, 4, WHITE, alpha);
         fb.rect_a(hx + 3, hy - 3, 6, 4, WHITE, alpha);
-        fb.rect_a(hx - 7, hy - 2, 3, 3, 0xff2b40, alpha);
-        fb.rect_a(hx + 4, hy - 2, 3, 3, 0xff2b40, alpha);
+        fb.rect_a(hx - 7, hy - 2, 3, 3, if p.fury { 0xff5a1f } else { 0xff2b40 }, alpha);
+        fb.rect_a(hx + 4, hy - 2, 3, 3, if p.fury { 0xff5a1f } else { 0xff2b40 }, alpha);
         fb.line_a(hx - 10, hy - 6, hx - 3, hy - 3, d.hair, 2, alpha);
         fb.line_a(hx + 10, hy - 6, hx + 3, hy - 3, d.hair, 2, alpha);
         fb.rrect_a(hx - 6, hy + 6, 12, 5, 0x3b1218, alpha);
         fb.rect_a(hx - 4, hy + 7, 8, 2, WHITE, alpha);
     } else {
-        // Clean fierce eyes sitting directly beneath heavy brow ridge
         fb.rect_a(hx - 9, hy - 3, 6, 3, WHITE, alpha);
         fb.rect_a(hx + 3, hy - 3, 6, 3, WHITE, alpha);
         fb.rect_a(hx - 7, hy - 3, 3, 3, OUTLINE, alpha);
         fb.rect_a(hx + 5, hy - 3, 3, 3, OUTLINE, alpha);
         fb.rect_a(hx - 10, hy - 5, 8, 2, d.hair, alpha);
         fb.rect_a(hx + 2, hy - 5, 8, 2, d.hair, alpha);
-        // Sculpted nose highlight/shadow
         fb.rect_a(hx - 2, nose_y, 4, 2, skin_d, alpha);
-        // Confident smirk / mouthguard
         fb.rect_a(hx - 5, hy + 7, 10, 2, 0x4b1d20, alpha);
         fb.rect_a(hx - 3, hy + 7, 7, 1, WHITE, alpha);
         if title_mode {
@@ -471,7 +591,7 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
         }
     }
 
-    // --- Arms & Gloves (articulated poses!) ---
+    // --- Arms & Gloves (with High/Low Guard + Body punches + Telegraphs!) ---
     let mut lgx = ox - sh_w - 2;
     let mut lgy = torso_top + 26;
     let mut lrx = 11i32;
@@ -481,12 +601,20 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
     let mut rrx = 11i32;
     let mut rry = 11i32;
 
-    let guard_up = (p.guarding && p.action == FighterAction::Idle) || p.action == FighterAction::Block;
-    if guard_up {
+    let guard_high = (p.guard_zone == GuardZone::High && p.action == FighterAction::Idle)
+        || p.action == FighterAction::Block;
+    let guard_low = p.guard_zone == GuardZone::Low && p.action == FighterAction::Idle;
+
+    if guard_high {
         lgx = ox - 14;
         lgy = hy + 6;
         rgx = ox + 14;
         rgy = hy + 6;
+    } else if guard_low {
+        lgx = ox - 14;
+        lgy = torso_top + 28;
+        rgx = ox + 14;
+        rgy = torso_top + 28;
     } else if p.action == FighterAction::Stun || p.action == FighterAction::Recover {
         lgx = ox - sh_w - 14;
         lgy = oy - 4;
@@ -498,13 +626,25 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
         match p.attack_type {
             AttackType::JabL => {
                 lgx = ox - sh_w - 12;
-                lgy = torso_top + 10 - (ease * 18.0) as i32;
+                lgy = torso_top + 8 - (ease * 18.0) as i32;
                 lrx = 13;
                 lry = 13;
             }
             AttackType::JabR => {
                 rgx = ox + sh_w + 12;
-                rgy = torso_top + 10 - (ease * 18.0) as i32;
+                rgy = torso_top + 8 - (ease * 18.0) as i32;
+                rrx = 13;
+                rry = 13;
+            }
+            AttackType::BodyL => {
+                lgx = ox - sh_w - 16;
+                lgy = torso_top + 32 + (ease * 8.0) as i32;
+                lrx = 13;
+                lry = 13;
+            }
+            AttackType::BodyR => {
+                rgx = ox + sh_w + 16;
+                rgy = torso_top + 32 + (ease * 8.0) as i32;
                 rrx = 13;
                 rry = 13;
             }
@@ -522,7 +662,7 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
             }
             AttackType::Upper => {
                 rgx = ox + sh_w + 8;
-                rgy = oy + 6 + (ease * 10.0) as i32;
+                rgy = oy + 8 + (ease * 10.0) as i32;
                 lgy = torso_top + 4;
                 rrx = 14;
                 rry = 14;
@@ -530,23 +670,39 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
         }
     } else if matches!(
         p.action,
-        FighterAction::Attack | FighterAction::PunchL | FighterAction::PunchR | FighterAction::Special
+        FighterAction::Attack
+            | FighterAction::PunchL
+            | FighterAction::PunchR
+            | FighterAction::BodyL
+            | FighterAction::BodyR
+            | FighterAction::Special
     ) {
-        let left_atk = matches!(p.attack_type, AttackType::JabL | AttackType::HookR)
-            || p.action == FighterAction::PunchL;
-        if left_atk {
+        // Mirror left/right properly when a human opponent faces the viewer in PvP!
+        let raw_left = matches!(
+            p.attack_type,
+            AttackType::JabL | AttackType::HookR | AttackType::BodyL
+        ) || matches!(p.action, FighterAction::PunchL | FighterAction::BodyL);
+        let screen_left = if viewer_is_p2 || (g.mode != MODE_ARCADE) {
+            // Opposing fighter's LEFT hand crosses to viewer's RIGHT side!
+            !raw_left
+        } else {
+            raw_left
+        };
+        let is_low = matches!(p.action, FighterAction::BodyL | FighterAction::BodyR)
+            || p.attack_type.is_low();
+        let target_y = if is_low { oy + 24 } else { oy + 10 };
+        if screen_left {
             lgx = ox - 12;
-            lgy = oy + 12;
+            lgy = target_y;
             lrx = 19;
             lry = 19;
-            // Smear trail behind incoming punch!
-            fb.ellipse_a(ox - 18, oy - 10, 14, 24, glove_hi, 110);
+            fb.ellipse_a(ox - 18, target_y - 16, 14, 24, glove_hi, 110);
         } else {
             rgx = ox + 12;
-            rgy = oy + 12;
+            rgy = target_y;
             rrx = 19;
             rry = 19;
-            fb.ellipse_a(ox + 18, oy - 10, 14, 24, glove_hi, 110);
+            fb.ellipse_a(ox + 18, target_y - 16, 14, 24, glove_hi, 110);
         }
     } else {
         let gb = ((g.global_time * 5.8 + 0.8).sin() * 4.0).round() as i32;
@@ -554,7 +710,6 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
         rgy = torso_top + 20 - gb;
     }
 
-    // Draw muscular forearms linking shoulders to gloves smoothly
     let lelx = (ox - sh_w - 2 + lgx) / 2;
     let lely = torso_top + 28;
     let relx = (ox + sh_w + 2 + rgx) / 2;
@@ -569,35 +724,80 @@ fn draw_opponent_body(fb: &mut Framebuffer, g: &Game, ox: i32, oy: i32, alpha: u
     fb.line_a(ox + sh_w - 2, torso_top + 12, relx, rely, skin, 10, alpha);
     fb.line_a(relx, rely, rgx, rgy + 4, skin, 9, alpha);
 
-    // Gloves on top
     draw_boxing_glove(fb, lgx, lgy, lrx, lry, gloves, glove_hi, glove_d, OUTLINE, 1, alpha);
     draw_boxing_glove(fb, rgx, rgy, rrx, rry, gloves, glove_hi, glove_d, OUTLINE, 1, alpha);
 
-    // Guard shimmer shield hint when visibly guarding!
-    if guard_up && alpha == 255 {
-        fb.rect_a(ox - 20, hy - 2, 40, 2, 0xb8e4ff, 130);
+    // Clear diegetic HIGH vs LOW guard shield!
+    if alpha == 255 {
+        if guard_high {
+            fb.rrect_a(ox - 24, hy - 6, 48, 3, 0x76c7ff, 190);
+            fb.rrect_a(ox - 20, hy + 16, 40, 2, 0x76c7ff, 110);
+        } else if guard_low {
+            fb.rrect_a(ox - 24, torso_top + 18, 48, 3, 0xffc857, 190);
+            fb.rrect_a(ox - 22, torso_top + 38, 44, 3, 0xffc857, 170);
+        }
     }
 
-    // Diegetic ! Telegraph flash with directional slip chevron
+    // Diegetic Telegraph: faint white pulse on FEINT, bold gold/red ! + directional arrow on REAL strike!
     if p.action == FighterAction::Telegraph && alpha == 255 {
-        let blink = ((g.global_time * 26.0) as i32) % 2 == 0;
-        let on_right = matches!(p.attack_type, AttackType::JabR | AttackType::HookL | AttackType::Upper);
-        let fx = ox + if on_right { sh_w + 24 } else { -sh_w - 24 };
-        let fy = if p.attack_type == AttackType::Upper { oy - 12 } else { hy - 4 };
-        let star_col = if blink { GOLD_HI } else { GOLD };
-        fb.ellipse_out(fx, fy, 11, 11, star_col, OUTLINE, 255);
-        fb.rect(fx - 15, fy - 2, 30, 4, star_col);
-        fb.rect(fx - 2, fy - 15, 4, 30, star_col);
-        fb.text("!", fx + 1, fy - 4, 0xb01e00, 2, 1, None);
+        let on_right = matches!(
+            p.attack_type,
+            AttackType::JabR | AttackType::HookL | AttackType::BodyR | AttackType::Upper
+        );
+        let fx = ox + if on_right { sh_w + 26 } else { -sh_w - 26 };
+        let fy = if p.attack_type == AttackType::Upper {
+            oy - 12
+        } else if p.attack_type.is_low() {
+            torso_top + 30
+        } else {
+            hy - 4
+        };
+        if p.feinting {
+            // Subtle pale shimmer — no !, teaches the player to wait for the real flash!
+            fb.ellipse_a(fx, fy, 7, 7, WHITE, 140);
+        } else {
+            let blink = ((g.global_time * 26.0) as i32) % 2 == 0;
+            let star_col = if p.attack_type == AttackType::Upper {
+                if blink { 0xffb36b } else { 0xff4526 }
+            } else if p.attack_type.is_low() {
+                if blink { 0xffe896 } else { 0xff9f1c }
+            } else if blink {
+                GOLD_HI
+            } else {
+                GOLD
+            };
+            fb.ellipse_out(fx, fy, 11, 11, star_col, OUTLINE, 255);
+            fb.rect(fx - 15, fy - 2, 30, 4, star_col);
+            fb.rect(fx - 2, fy - 15, 4, 30, star_col);
+            fb.text("!", fx + 1, fy - 4, 0xb01e00, 2, 1, None);
+
+            // Explicit directional dodge chevron right below the flash!
+            let safe = p.attack_type.safe_dodge_dir();
+            if safe < 0 {
+                fb.text("<", fx, fy + 16, 0x6ff0ff, 2, 1, Some(OUTLINE));
+            } else if safe > 0 {
+                fb.text(">", fx, fy + 16, 0x6ff0ff, 2, 1, Some(OUTLINE));
+            }
+        }
     }
 
-    if (p.action == FighterAction::Stun || p.action == FighterAction::Recover) && alpha == 255 {
+    if (p.action == FighterAction::Stun || p.action == FighterAction::Recover || p.guard_break)
+        && alpha == 255
+    {
         draw_dizzy_stars(fb, hx, hy - 26, 3, g.global_time);
     }
 }
 
-fn draw_opponent(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32, title_mode: bool) {
-    let p = &g.p2;
+fn draw_opponent(
+    fb: &mut Framebuffer,
+    g: &Game,
+    p: &Fighter,
+    pal: OppPalette,
+    sx: i32,
+    sy: i32,
+    title_mode: bool,
+    viewer_is_p2: bool,
+) {
     let base_y = 158 + sy;
     let bob = if p.action == FighterAction::Idle {
         ((g.global_time * 5.2).sin() * 2.5).abs().round() as i32
@@ -607,25 +807,22 @@ fn draw_opponent(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32, title_mode: b
     let mut ox = 160 + sx;
     let mut oy = base_y + bob;
 
-    // Vibrate violently during hitstop/jiggle for explosive impact feel!
     if p.hit_jiggle > 0.0 {
         let j = (g.global_time * 120.0).sin() * p.hit_jiggle * 7.0;
         ox += j.round() as i32;
     }
 
-    // Contact shadow anchored to the sunlit ring mat
     fb.ellipse_a(160 + sx, 198 + sy, 38, 9, OUTLINE, 125);
 
     if p.action == FighterAction::Down {
-        let d = g.profile();
         let fall = (p.timer * 4.0).clamp(0.0, 1.0);
         let dy = 176 + (fall * 18.0) as i32 + sy;
         fb.ellipse_a(160 + sx, dy + 14, 52, 11, OUTLINE, 130);
-        fb.rrect_out(118 + sx, dy, 28, 12, d.skin_dark, OUTLINE, 255);
-        fb.rrect_out(142 + sx, dy - 2, 24, 15, d.shorts, OUTLINE, 255);
-        fb.rrect_out(162 + sx, dy - 3, 28, 16, d.skin, OUTLINE, 255);
-        fb.ellipse_out(196 + sx, dy + 2, 12, 10, d.skin, OUTLINE, 255);
-        fb.rrect_out(194 + sx, dy - 8, 14, 7, d.hair, OUTLINE, 255);
+        fb.rrect_out(118 + sx, dy, 28, 12, pal.skin_dark, OUTLINE, 255);
+        fb.rrect_out(142 + sx, dy - 2, 24, 15, pal.shorts, OUTLINE, 255);
+        fb.rrect_out(162 + sx, dy - 3, 28, 16, pal.skin, OUTLINE, 255);
+        fb.ellipse_out(196 + sx, dy + 2, 12, 10, pal.skin, OUTLINE, 255);
+        fb.rrect_out(194 + sx, dy - 8, 14, 7, pal.hair, OUTLINE, 255);
         draw_dizzy_stars(fb, 200 + sx, dy - 16, 3, g.global_time);
         return;
     }
@@ -638,13 +835,24 @@ fn draw_opponent(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32, title_mode: b
         }
         FighterAction::DodgeL => {
             let curve = (p.timer / p.duration.max(0.01) * core::f32::consts::PI).sin();
-            ox -= (curve * 42.0) as i32;
-            ghost_ox = Some(ox + 16);
+            // Mirror horizontal dodge direction when opponent faces the viewer!
+            let dir = if g.mode != MODE_ARCADE || viewer_is_p2 {
+                1.0
+            } else {
+                -1.0
+            };
+            ox += (curve * 42.0 * dir) as i32;
+            ghost_ox = Some(ox - (16.0 * dir) as i32);
         }
         FighterAction::DodgeR => {
             let curve = (p.timer / p.duration.max(0.01) * core::f32::consts::PI).sin();
-            ox += (curve * 42.0) as i32;
-            ghost_ox = Some(ox - 16);
+            let dir = if g.mode != MODE_ARCADE || viewer_is_p2 {
+                -1.0
+            } else {
+                1.0
+            };
+            ox += (curve * 42.0 * dir) as i32;
+            ghost_ox = Some(ox - (16.0 * dir) as i32);
         }
         FighterAction::Telegraph => {
             let t = 1.0 - p.timer / p.duration.max(0.01);
@@ -652,10 +860,16 @@ fn draw_opponent(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32, title_mode: b
                 AttackType::HookL => ox += (t * 16.0) as i32,
                 AttackType::HookR => ox -= (t * 16.0) as i32,
                 AttackType::Upper => oy += (t * 12.0) as i32,
+                AttackType::BodyL | AttackType::BodyR => oy += (t * 7.0) as i32,
                 _ => oy -= (t * 5.0) as i32,
             }
         }
-        FighterAction::Attack | FighterAction::PunchL | FighterAction::PunchR | FighterAction::Special => {
+        FighterAction::Attack
+        | FighterAction::PunchL
+        | FighterAction::PunchR
+        | FighterAction::BodyL
+        | FighterAction::BodyR
+        | FighterAction::Special => {
             oy += 10;
         }
         FighterAction::Stun | FighterAction::Recover => {
@@ -666,13 +880,20 @@ fn draw_opponent(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32, title_mode: b
     }
 
     if let Some(gox) = ghost_ox {
-        draw_opponent_body(fb, g, gox, oy, 75, title_mode);
+        draw_opponent_body(fb, g, p, pal, gox, oy, 75, title_mode, viewer_is_p2);
     }
-    draw_opponent_body(fb, g, ox, oy, 255, title_mode);
+    draw_opponent_body(fb, g, p, pal, ox, oy, 255, title_mode, viewer_is_p2);
 }
 
-fn draw_player_body(fb: &mut Framebuffer, g: &Game, px: i32, py: i32, alpha: u8) {
-    let p = &g.p1;
+fn draw_player_body(
+    fb: &mut Framebuffer,
+    g: &Game,
+    p: &Fighter,
+    px: i32,
+    py: i32,
+    alpha: u8,
+    viewer_is_p2: bool,
+) {
     let exhausted = p.exhaust_timer > 0.0;
     let hurt = p.action == FighterAction::Hurt && alpha == 255;
 
@@ -686,49 +907,52 @@ fn draw_player_body(fb: &mut Framebuffer, g: &Game, px: i32, py: i32, alpha: u8)
     let skin_hi = if exhausted { 0xb5bff0 } else { 0xf4c49c };
     let skin_d = if exhausted { 0x5c67a3 } else { 0x9c5e3a };
 
-    // --- Legs & Blue Corner Trunks ---
-    fb.rrect_out(px - 26, py + 12, 52, 34, 0x1c56d9, OUTLINE, alpha);
-    // Darker side shading + gold stripe
-    fb.rect_a(px - 26, py + 16, 7, 29, 0x10358f, alpha);
-    fb.rect_a(px + 19, py + 16, 7, 29, 0x10358f, alpha);
+    // P1 wears BLUE corner trunks; P2 wears RED corner trunks so corner identity is unmistakable!
+    let (trunks, trunks_d) = if viewer_is_p2 {
+        (0xc82636, 0x7c1420)
+    } else {
+        (0x1c56d9, 0x10358f)
+    };
+    let (glv, glv_hi, glv_d) = if viewer_is_p2 {
+        (0x2f80ff, 0x8bc2ff, 0x15479c)
+    } else {
+        (0xe63946, 0xff808b, 0x8f1a24)
+    };
+
+    fb.rrect_out(px - 26, py + 12, 52, 34, trunks, OUTLINE, alpha);
+    fb.rect_a(px - 26, py + 16, 7, 29, trunks_d, alpha);
+    fb.rect_a(px + 19, py + 16, 7, 29, trunks_d, alpha);
     fb.rect_a(px - 17, py + 16, 4, 29, GOLD, alpha);
     fb.rect_a(px + 13, py + 16, 4, 29, GOLD, alpha);
-    fb.rect_a(px - 2, py + 24, 4, 21, 0x10358f, alpha);
-    // Gold championship waistband
+    fb.rect_a(px - 2, py + 24, 4, 21, trunks_d, alpha);
     fb.rrect_out(px - 26, py + 8, 52, 8, GOLD, OUTLINE, alpha);
     fb.rect_a(px - 24, py + 9, 48, 2, GOLD_HI, alpha);
 
-    // --- Athletic Tapered Back & Broad Shoulders ---
     fb.rrect_out(px - 25, py - 14, 50, 26, skin, OUTLINE, alpha);
     fb.rrect_out(px - 31, py - 24, 62, 22, skin, OUTLINE, alpha);
     fb.ellipse_out(px - 28, py - 14, 10, 10, skin, OUTLINE, alpha);
     fb.ellipse_out(px + 28, py - 14, 10, 10, skin, OUTLINE, alpha);
     fb.rrect_a(px - 29, py - 23, 58, 22, skin, alpha);
     fb.rrect_a(px - 24, py - 12, 48, 23, skin, alpha);
-    // Warm overhead rim light along trapezius & shoulders
     fb.rect_a(px - 29, py - 22, 58, 3, skin_hi, alpha);
-    // Back musculature (shoulder blades + spine groove)
     fb.rect_a(px - 2, py - 20, 4, 28, skin_d, alpha);
     fb.rrect_a(px - 19, py - 16, 12, 11, skin_hi, alpha);
     fb.rrect_a(px + 7, py - 16, 12, 11, skin_hi, alpha);
     fb.rect_a(px - 20, py - 4, 12, 2, skin_d, alpha);
     fb.rect_a(px + 8, py - 4, 12, 2, skin_d, alpha);
 
-    // --- Head from behind ---
     fb.rrect_out(px - 10, py - 30, 20, 10, skin_d, OUTLINE, alpha);
     fb.ellipse_out(px - 14, py - 38, 3, 5, skin_d, OUTLINE, alpha);
     fb.ellipse_out(px + 14, py - 38, 3, 5, skin_d, OUTLINE, alpha);
     fb.ellipse_out(px, py - 40, 14, 15, 0x221916, OUTLINE, alpha);
-    // Tapered clean nape
     fb.rrect_a(px - 11, py - 33, 22, 8, skin_d, alpha);
-    fb.rect_a(px - 9, py - 50, 14, 3, 0x45322c, alpha); // hair sheen
+    fb.rect_a(px - 9, py - 50, 14, 3, 0x45322c, alpha);
 
     if exhausted && alpha == 255 && ((g.global_time * 9.0) as i32) % 2 == 0 {
         fb.rect(px - 19, py - 36, 3, 6, 0x4de2ff);
         fb.rect(px + 17, py - 32, 3, 6, 0x4de2ff);
     }
 
-    // --- P1 Gloves & Dynamic Punch Smears ---
     let mut lgx = px - 42;
     let mut lgy = py - 24;
     let mut lrx = 14i32;
@@ -745,7 +969,7 @@ fn draw_player_body(fb: &mut Framebuffer, g: &Game, px: i32, py: i32, alpha: u8)
             lgy = py - 42;
             rgx = px + 18;
             rgy = py - 42;
-            fb.rrect_a(px - 26, py - 54, 52, 2, 0x8be4ff, 120);
+            fb.rrect_a(px - 26, py - 54, 52, 2, 0x8be4ff, 140);
         }
         FighterAction::PunchL => {
             let pr = ((1.0 - p.timer / p.duration.max(0.01)) * core::f32::consts::PI).sin();
@@ -754,7 +978,7 @@ fn draw_player_body(fb: &mut Framebuffer, g: &Game, px: i32, py: i32, alpha: u8)
             lrx = (14.0 - pr * 3.0) as i32;
             lry = (14.0 - pr * 3.0) as i32;
             if alpha == 255 && pr > 0.3 {
-                fb.line_a(px - 36, py - 20, lgx, lgy, 0xff808d, 8, 120);
+                fb.line_a(px - 36, py - 20, lgx, lgy, glv_hi, 8, 120);
                 fb.line_a(px - 36, py - 20, lgx, lgy, WHITE, 3, 150);
             }
         }
@@ -765,8 +989,30 @@ fn draw_player_body(fb: &mut Framebuffer, g: &Game, px: i32, py: i32, alpha: u8)
             rrx = (14.0 - pr * 3.0) as i32;
             rry = (14.0 - pr * 3.0) as i32;
             if alpha == 255 && pr > 0.3 {
-                fb.line_a(px + 36, py - 20, rgx, rgy, 0xff808d, 8, 120);
+                fb.line_a(px + 36, py - 20, rgx, rgy, glv_hi, 8, 120);
                 fb.line_a(px + 36, py - 20, rgx, rgy, WHITE, 3, 150);
+            }
+        }
+        FighterAction::BodyL => {
+            let pr = ((1.0 - p.timer / p.duration.max(0.01)) * core::f32::consts::PI).sin();
+            lgx = px - 48 + (pr * 42.0) as i32;
+            lgy = py - 12 - (pr * 44.0) as i32;
+            lrx = (15.0 - pr * 2.0) as i32;
+            lry = (15.0 - pr * 2.0) as i32;
+            if alpha == 255 && pr > 0.25 {
+                fb.line_a(px - 42, py - 8, lgx, lgy, 0xffc857, 8, 125);
+                fb.line_a(px - 42, py - 8, lgx, lgy, WHITE, 3, 150);
+            }
+        }
+        FighterAction::BodyR => {
+            let pr = ((1.0 - p.timer / p.duration.max(0.01)) * core::f32::consts::PI).sin();
+            rgx = px + 48 - (pr * 42.0) as i32;
+            rgy = py - 12 - (pr * 44.0) as i32;
+            rrx = (15.0 - pr * 2.0) as i32;
+            rry = (15.0 - pr * 2.0) as i32;
+            if alpha == 255 && pr > 0.25 {
+                fb.line_a(px + 42, py - 8, rgx, rgy, 0xffc857, 8, 125);
+                fb.line_a(px + 42, py - 8, rgx, rgy, WHITE, 3, 150);
             }
         }
         FighterAction::Special => {
@@ -777,13 +1023,12 @@ fn draw_player_body(fb: &mut Framebuffer, g: &Game, px: i32, py: i32, alpha: u8)
             rrx = (16.0 - pr * 3.0) as i32;
             rry = (16.0 - pr * 3.0) as i32;
             if alpha == 255 {
-                // Blazing golden rising-dragon uppercut trail!
                 fb.ellipse_a(rgx, rgy + 22, 16, 36, GOLD, 130);
                 fb.ellipse_a(rgx, rgy + 16, 9, 26, GOLD_HI, 170);
                 fb.rect_a(rgx - 2, rgy + 4, 4, 40, WHITE, 190);
             }
         }
-        FighterAction::Hurt => {
+        FighterAction::Hurt | FighterAction::Stun => {
             lgx = px - 48;
             lgy = py - 4;
             rgx = px + 48;
@@ -796,23 +1041,20 @@ fn draw_player_body(fb: &mut Framebuffer, g: &Game, px: i32, py: i32, alpha: u8)
         }
     }
 
-    // Forearms connecting shoulders to gloves
     fb.line_a(px - 28, py - 12, lgx, lgy, OUTLINE, 12, alpha);
     fb.line_a(px - 28, py - 12, lgx, lgy, skin, 10, alpha);
     fb.line_a(px + 28, py - 12, rgx, rgy, OUTLINE, 12, alpha);
     fb.line_a(px + 28, py - 12, rgx, rgy, skin, 10, alpha);
 
-    // Gloves
-    draw_boxing_glove(fb, lgx, lgy, lrx, lry, 0xe63946, 0xff808b, 0x8f1a24, OUTLINE, 1, alpha);
+    draw_boxing_glove(fb, lgx, lgy, lrx, lry, glv, glv_hi, glv_d, OUTLINE, 1, alpha);
     if spec_glove {
         draw_boxing_glove(fb, rgx, rgy, rrx, rry, GOLD, GOLD_HI, 0xa86e0c, OUTLINE, 1, alpha);
     } else {
-        draw_boxing_glove(fb, rgx, rgy, rrx, rry, 0xe63946, 0xff808b, 0x8f1a24, OUTLINE, 1, alpha);
+        draw_boxing_glove(fb, rgx, rgy, rrx, rry, glv, glv_hi, glv_d, OUTLINE, 1, alpha);
     }
 }
 
-fn draw_player(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32) {
-    let p = &g.p1;
+fn draw_player(fb: &mut Framebuffer, g: &Game, p: &Fighter, sx: i32, sy: i32, viewer_is_p2: bool) {
     if p.action == FighterAction::Down {
         return;
     }
@@ -838,24 +1080,31 @@ fn draw_player(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32) {
             py += (curve * 10.0) as i32;
             ghost_px = Some(px - 18);
         }
-        FighterAction::Hurt => {
+        FighterAction::Hurt | FighterAction::Stun => {
             py += 14;
         }
         FighterAction::Block => {
             py += 5;
         }
+        FighterAction::BodyL | FighterAction::BodyR => {
+            py += 6;
+        }
         FighterAction::PunchL | FighterAction::PunchR | FighterAction::Special => {
             let prog = 1.0 - p.timer / p.duration.max(0.01);
-            let boost = if p.action == FighterAction::Special { 18.0 } else { 8.0 };
+            let boost = if p.action == FighterAction::Special {
+                18.0
+            } else {
+                8.0
+            };
             py -= ((prog * core::f32::consts::PI).sin() * boost) as i32;
         }
         _ => {}
     }
 
     if let Some(gpx) = ghost_px {
-        draw_player_body(fb, g, gpx, py, 80);
+        draw_player_body(fb, g, p, gpx, py, 80, viewer_is_p2);
     }
-    draw_player_body(fb, g, px, py, 255);
+    draw_player_body(fb, g, p, px, py, 255, viewer_is_p2);
 }
 
 fn draw_particles(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32) {
@@ -880,6 +1129,12 @@ fn draw_floaters(fb: &mut Framebuffer, g: &Game, sx: i32, sy: i32) {
                 FLOAT_SPECIAL => "GANCHO *!",
                 FLOAT_BLOCK => "DEFESA",
                 FLOAT_DODGE => "ESQUIVA!",
+                FLOAT_PERFECT => "PERFEITA!",
+                FLOAT_GUARD_BREAK => "QUEBROU!",
+                FLOAT_BODY => "CORPO!",
+                FLOAT_FURY => "FURIA!",
+                FLOAT_FEINT => "FINTA!",
+                FLOAT_WRONG_SIDE => "LADO!",
                 FLOAT_EXHAUST => "SEM FOLEGO",
                 FLOAT_DOWN => "QUEDA!",
                 FLOAT_ROSE => "LEVANTOU!",

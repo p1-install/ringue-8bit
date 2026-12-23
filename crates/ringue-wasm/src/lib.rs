@@ -4,14 +4,15 @@ mod render;
 use core::cell::UnsafeCell;
 use font::{H, W};
 use render::{render_game, Framebuffer};
-use ringue_core::Game;
+use ringue_core::{Game, SNAP_LEN};
 
 struct SyncCell<T>(UnsafeCell<T>);
 unsafe impl<T> Sync for SyncCell<T> {}
 
 static GAME: SyncCell<Option<Game>> = SyncCell(UnsafeCell::new(None));
 static FB: SyncCell<Framebuffer> = SyncCell(UnsafeCell::new(Framebuffer::new()));
-static SNAP: SyncCell<[u8; 28]> = SyncCell(UnsafeCell::new([0; 28]));
+static SNAP: SyncCell<[u8; SNAP_LEN]> = SyncCell(UnsafeCell::new([0; SNAP_LEN]));
+static VIEWER_ROLE: SyncCell<u8> = SyncCell(UnsafeCell::new(0)); // 0 = P1/Arcade/Spec, 1 = P2
 
 #[inline]
 unsafe fn game_mut() -> &'static mut Game {
@@ -41,6 +42,14 @@ pub extern "C" fn fb_height() -> u32 {
 pub extern "C" fn game_init() {
     unsafe {
         *GAME.0.get() = Some(Game::new());
+        *VIEWER_ROLE.0.get() = 0;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn game_set_viewer(role: u32) {
+    unsafe {
+        *VIEWER_ROLE.0.get() = if role == 1 { 1 } else { 0 };
     }
 }
 
@@ -48,6 +57,9 @@ pub extern "C" fn game_init() {
 pub extern "C" fn game_set_mode(mode: u32, opp_idx: u32) {
     unsafe {
         game_mut().set_mode(mode as u8, opp_idx as usize);
+        if mode != 2 {
+            *VIEWER_ROLE.0.get() = 0;
+        }
     }
 }
 
@@ -165,7 +177,23 @@ pub extern "C" fn game_combo() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn game_stars() -> u32 {
+    unsafe {
+        if *VIEWER_ROLE.0.get() == 1 {
+            game_mut().p2.stars as u32
+        } else {
+            game_mut().p1.stars as u32
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_stars() -> u32 {
     unsafe { game_mut().p1.stars as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_stars() -> u32 {
+    unsafe { game_mut().p2.stars as u32 }
 }
 
 #[no_mangle]
@@ -194,6 +222,26 @@ pub extern "C" fn game_p1_stamina() -> f32 {
 }
 
 #[no_mangle]
+pub extern "C" fn game_p1_guard_zone() -> u32 {
+    unsafe { game_mut().p1.guard_zone as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_guard_break() -> u32 {
+    unsafe { game_mut().p1.guard_break as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_guard_hp() -> f32 {
+    unsafe { game_mut().p1.guard_hp }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_fury() -> u32 {
+    unsafe { game_mut().p1.fury as u32 }
+}
+
+#[no_mangle]
 pub extern "C" fn game_p1_kds() -> u32 {
     unsafe { game_mut().p1.knockdowns as u32 }
 }
@@ -219,8 +267,18 @@ pub extern "C" fn game_p2_max_hp() -> f32 {
 }
 
 #[no_mangle]
+pub extern "C" fn game_p2_stamina() -> f32 {
+    unsafe { game_mut().p2.stamina }
+}
+
+#[no_mangle]
 pub extern "C" fn game_p2_kds() -> u32 {
     unsafe { game_mut().p2.knockdowns as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_round_kds() -> u32 {
+    unsafe { game_mut().p2.round_kds as u32 }
 }
 
 #[no_mangle]
@@ -229,16 +287,51 @@ pub extern "C" fn game_p2_guarding() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn game_p2_guard_zone() -> u32 {
+    unsafe { game_mut().p2.guard_zone as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_guard_break() -> u32 {
+    unsafe { game_mut().p2.guard_break as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_guard_hp() -> f32 {
+    unsafe { game_mut().p2.guard_hp }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_fury() -> u32 {
+    unsafe { game_mut().p2.fury as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_slowmo() -> u32 {
+    unsafe { (game_mut().slowmo_timer > 0.0) as u32 }
+}
+
+#[no_mangle]
 pub extern "C" fn game_render_transparent(transparent_bg: u32) {
     unsafe {
-        render_game(&mut *FB.0.get(), game_mut(), transparent_bg != 0);
+        render_game(
+            &mut *FB.0.get(),
+            game_mut(),
+            transparent_bg != 0,
+            *VIEWER_ROLE.0.get() == 1,
+        );
     }
 }
 
 #[no_mangle]
 pub extern "C" fn game_render() {
     unsafe {
-        render_game(&mut *FB.0.get(), game_mut(), true);
+        render_game(
+            &mut *FB.0.get(),
+            game_mut(),
+            true,
+            *VIEWER_ROLE.0.get() == 1,
+        );
     }
 }
 
@@ -253,7 +346,7 @@ pub extern "C" fn game_export_net_ptr() -> *const u8 {
 
 #[no_mangle]
 pub extern "C" fn game_export_net_len() -> u32 {
-    28
+    SNAP_LEN as u32
 }
 
 #[no_mangle]

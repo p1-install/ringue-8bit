@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal RFC6455 WebSocket smoke test for ringue-server (2 players + 1 queue spectator)."""
+"""RFC6455 WebSocket smoke test for ringue-server v2 (44-byte packets, roles, ping/pong)."""
 import base64
 import json
 import os
@@ -61,12 +61,15 @@ def main():
     c2 = ws_connect(port)
     c3 = ws_connect(port)
 
-    ws_send_text(c1, json.dumps({"t": "join", "room": "TEST", "name": "ALICE"}))
-    ws_send_text(c2, json.dumps({"t": "join", "room": "TEST", "name": "BOB"}))
-    ws_send_text(c3, json.dumps({"t": "join", "room": "TEST", "name": "CAROL"}))
+    ws_send_text(c1, json.dumps({"t": "join", "room": "TEST", "name": "ALICE", "role": "p1"}))
+    ws_send_text(c2, json.dumps({"t": "join", "room": "TEST", "name": "BOB", "role": "p2"}))
+    ws_send_text(c3, json.dumps({"t": "join", "room": "TEST", "name": "CAROL", "role": "spec"}))
+    ws_send_text(c1, json.dumps({"t": "ping", "ts": 123456}))
 
     roles = {}
     bins = 0
+    proto_ver = 0
+    got_pong = False
     t0 = time.time()
     for s in (c1, c2, c3):
         s.settimeout(0.5)
@@ -82,24 +85,28 @@ def main():
                     msg = json.loads(data.decode())
                     if msg.get("t") == "role":
                         roles[name] = msg["role"]
-                elif op == 2 and len(data) >= 32:
+                    elif msg.get("t") == "pong" and msg.get("ts") == 123456:
+                        got_pong = True
+                elif op == 2 and len(data) >= 44:
                     bins += 1
+                    proto_ver = data[39]
             except socket.timeout:
                 pass
-        if bins >= 2 and len(roles) == 3:
+        if bins >= 2 and len(roles) == 3 and got_pong:
             break
 
-    print("Roles:", roles, "Binary snapshots received:", bins)
-    assert set(roles.values()) == {"p1", "p2", "queue"}, roles
-    assert bins >= 1, "No binary state snapshots received!"
+    print("Roles:", roles, "Binary v2 snapshots:", bins, "proto:", proto_ver, "pong:", got_pong)
+    assert roles == {"c1": "p1", "c2": "p2", "c3": "spec"}, roles
+    assert bins >= 1 and proto_ver == 2, f"Bad v2 snapshot! bins={bins} proto={proto_ver}"
+    assert got_pong, "Missing ping/pong echo!"
 
     ws_send_text(c3, json.dumps({"t": "emote", "e": 2}))
-    time.sleep(0.2)
-    ws_send_text(c1, json.dumps({"t": "input", "a": 4, "d": 1}))
-    time.sleep(0.2)
+    time.sleep(0.15)
+    ws_send_text(c1, json.dumps({"t": "input", "a": 8, "d": 1}))  # Body L
+    time.sleep(0.15)
     for s in (c1, c2, c3):
         s.close()
-    print("MULTIPLAYER SMOKE TEST PASSED!")
+    print("MULTIPLAYER v2 SMOKE TEST PASSED!")
 
 
 if __name__ == "__main__":
