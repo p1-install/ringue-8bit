@@ -190,6 +190,15 @@
     wasm.game_input(playerIdx, act, down ? 1 : 0);
   }
 
+  // --- Read Discord .boxe deep-link params ---
+  const qs = new URLSearchParams(location.search);
+  const urlRoom = (qs.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const urlName = (qs.get('name') || '').slice(0, 14);
+  const urlRole = (qs.get('role') || '').toLowerCase();
+  const urlVs = (qs.get('vs') || '').slice(0, 14);
+  const urlWs = (qs.get('ws') || '').trim();
+  const autoOnline = qs.get('mode') === 'online' || !!urlRoom;
+
   function connectOnline() {
     const url = (inWs.value || '').trim() || `ws://${location.hostname || 'localhost'}:8080`;
     if (ws) { try { ws.close(); } catch {} ws = null; }
@@ -207,6 +216,7 @@
         t: 'join',
         room: (inRoom.value || 'RING').toUpperCase(),
         name: (inName.value || 'BOXEADOR').trim(),
+        role: urlRole || '',
       }));
     });
 
@@ -216,10 +226,20 @@
           const msg = JSON.parse(ev.data);
           if (msg.t === 'role') {
             myRole = msg.role;
-            const label = myRole === 'p1' ? 'Voce: P1 (no ringue)' : myRole === 'p2' ? 'Voce: P2 (no ringue)' : 'Voce: Fila Rei do Ringue (torcida)';
-            netRole.textContent = label;
+            const label = myRole === 'p1'
+              ? 'Voce: P1 (Canto Azul)'
+              : myRole === 'p2'
+                ? 'Voce: P2 (Canto Vermelho)'
+                : myRole === 'spec'
+                  ? 'Voce: Plateia (so assistindo & torcendo!)'
+                  : 'Voce: Fila Rei do Ringue (torcida)';
+            netRole.textContent = urlVs && (myRole === 'p1' || myRole === 'p2')
+              ? `${label} | Duelo vs ${urlVs}`
+              : label;
           } else if (msg.t === 'room') {
             netRoomInfo.textContent = `Sala ${msg.code} | ${msg.p1 || '...'} vs ${msg.p2 || '...'} | Fila: ${msg.queue} | Total: ${msg.total}`;
+          } else if (msg.t === 'match_end') {
+            netRole.textContent = `Fim! ${msg.winner} venceu ${msg.loser} (${msg.reason})!`;
           } else if (msg.t === 'emote' && wasm) {
             wasm.game_emote(msg.e || 1);
           }
@@ -260,7 +280,9 @@
 
   // --- Boot WASM ---
   async function boot() {
-    inWs.value = location.protocol === 'https:' ? 'wss://SEU-SERVIDOR-RINGUE' : 'ws://localhost:8080';
+    inWs.value = urlWs || (location.protocol === 'https:' ? 'wss://SEU-SERVIDOR-RINGUE' : 'ws://localhost:8080');
+    if (urlName) inName.value = urlName;
+    if (urlRoom) inRoom.value = urlRoom;
     loadOptionalConfig();
 
     const resp = await fetch('ringue_wasm.wasm');
@@ -274,6 +296,21 @@
     canvas.height = h;
     imgData = ctx.createImageData(w, h);
     loadingEl.style.display = 'none';
+
+    if (autoOnline) {
+      document.querySelectorAll('[data-mode]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-mode') === '2');
+      });
+      mode = 2;
+      onlinePanel.classList.add('open');
+      emoteBar.classList.add('open');
+      wasm.game_set_mode(2, 0);
+      if (urlWs || location.protocol === 'http:') {
+        connectOnline();
+      } else {
+        netRole.textContent = `Sala ${urlRoom || 'RING'} pronta! Informe o servidor WSS acima e clique em Conectar.`;
+      }
+    }
 
     let lastTs = performance.now();
     function frame(ts) {

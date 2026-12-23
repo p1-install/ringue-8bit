@@ -13,6 +13,7 @@ enum ServerMsg {
         cid: u64,
         room: String,
         name: String,
+        pref_role: String,
         tx: Sender<OutMsg>,
     },
     Input {
@@ -125,8 +126,20 @@ impl Room {
         }
     }
 
-    fn add_client(&mut self, info: ClientInfo) {
-        if self.p1.is_none() {
+    fn add_client(&mut self, info: ClientInfo, pref_role: &str) {
+        if pref_role == "spec" {
+            self.send_role(info.cid, "spec", &info.tx);
+            self.spectators.insert(info.cid, info);
+            self.broadcast_roster();
+            return;
+        }
+        if pref_role == "p1" && self.p1.is_none() {
+            self.send_role(info.cid, "p1", &info.tx);
+            self.p1 = Some(info);
+        } else if pref_role == "p2" && self.p2.is_none() {
+            self.send_role(info.cid, "p2", &info.tx);
+            self.p2 = Some(info);
+        } else if self.p1.is_none() {
             self.send_role(info.cid, "p1", &info.tx);
             self.p1 = Some(info);
         } else if self.p2.is_none() {
@@ -186,11 +199,29 @@ impl Room {
                 let _ = tx.send(OutMsg::Bin(pkt.clone()));
             }
 
-            // King of the Ring rotation on match end!
+            // King of the Ring rotation + match_end announcement for Discord bot!
             if matches!(
                 self.game.state,
                 GameState::WinBout | GameState::Champion | GameState::GameOver
             ) {
+                if self.reset_timer == 0.0 {
+                    let p2_won = self.game.state == GameState::GameOver;
+                    let n1 = self.p1.as_ref().map(|c| c.name.as_str()).unwrap_or("P1");
+                    let n2 = self.p2.as_ref().map(|c| c.name.as_str()).unwrap_or("P2");
+                    let (winner, loser) = if p2_won { (n2, n1) } else { (n1, n2) };
+                    let reason = if self.game.round_time <= 0.0 { "DECISAO" } else { "KO" };
+                    let ev = format!(
+                        "{{\"t\":\"match_end\",\"room\":\"{}\",\"winner\":\"{}\",\"loser\":\"{}\",\"reason\":\"{}\",\"score\":{}}}",
+                        self.code,
+                        escape_json(winner),
+                        escape_json(loser),
+                        reason,
+                        self.game.score
+                    );
+                    for tx in self.all_senders() {
+                        let _ = tx.send(OutMsg::Text(ev.clone()));
+                    }
+                }
                 self.reset_timer += dt;
                 if self.reset_timer >= 3.5 {
                     self.reset_timer = 0.0;
@@ -258,7 +289,7 @@ fn room_loop(rx: Receiver<ServerMsg>) {
     loop {
         while let Ok(msg) = rx.try_recv() {
             match msg {
-                ServerMsg::Join { cid, room, name, tx } => {
+                ServerMsg::Join { cid, room, name, pref_role, tx } => {
                     let code = room
                         .chars()
                         .filter(|c| c.is_ascii_alphanumeric())
@@ -273,7 +304,7 @@ fn room_loop(rx: Receiver<ServerMsg>) {
                     }
                     client_room.insert(cid, code.clone());
                     let r = rooms.entry(code.clone()).or_insert_with(|| Room::new(code));
-                    r.add_client(ClientInfo { cid, name, tx });
+                    r.add_client(ClientInfo { cid, name, tx }, &pref_role);
                 }
                 ServerMsg::Input { cid, action, down } => {
                     if let Some(code) = client_room.get(&cid) {
@@ -348,11 +379,13 @@ fn handle_client(cid: u64, mut stream: TcpStream, server_tx: Sender<ServerMsg>) 
                     "join" => {
                         let room = json_str(&txt, "room").unwrap_or("RING").to_string();
                         let name = json_str(&txt, "name").unwrap_or("BOXEADOR").to_string();
+                        let pref_role = json_str(&txt, "role").unwrap_or("").to_ascii_lowercase();
                         joined = true;
                         let _ = server_tx.send(ServerMsg::Join {
                             cid,
                             room,
                             name,
+                            pref_role,
                             tx: out_tx.clone(),
                         });
                     }
