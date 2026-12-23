@@ -158,10 +158,15 @@
     } catch {}
   }
 
-  // Optional Google Flow arena art check
+  // Optional Google Flow arena art check (atmospheric stadium backdrop around the ring!)
   function tryLoadFlowBg() {
     const img = new Image();
     img.onload = () => {
+      const bd = document.getElementById('flowBackdrop');
+      if (bd) {
+        bd.style.backgroundImage = `url("${img.src}")`;
+        bd.classList.add('loaded');
+      }
       flowBg.src = img.src;
       flowBg.style.display = 'block';
     };

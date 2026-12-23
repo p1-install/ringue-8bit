@@ -48,7 +48,25 @@
     padding: env(safe-area-inset-top, 6px) env(safe-area-inset-right, 8px) env(safe-area-inset-bottom, 10px) env(safe-area-inset-left, 8px);
   }
 
+  .flow-backdrop {
+    position: fixed;
+    inset: 0;
+    background-position: center;
+    background-size: cover;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+    pointer-events: none;
+    z-index: 0;
+    filter: saturate(1.1) brightness(0.32);
+  }
+
+  .flow-backdrop.loaded {
+    opacity: 1;
+  }
+
   .app {
+    position: relative;
+    z-index: 1;
     width: 100%;
     max-width: 760px;
     display: flex;
@@ -331,6 +349,7 @@
 </style>
 </head>
 <body>
+<div class="flow-backdrop" id="flowBackdrop"></div>
 <div class="app">
   <div class="topbar">
     <div class="brand">RINGUE 8-BIT <span class="badge">RUST WASM</span></div>
