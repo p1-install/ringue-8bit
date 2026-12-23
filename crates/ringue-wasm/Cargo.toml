@@ -1,0 +1,10 @@
+[package]
+name = "ringue-wasm"
+version = "0.2.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ringue-core = { path = "../ringue-core" }

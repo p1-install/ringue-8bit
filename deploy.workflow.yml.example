@@ -1,0 +1,47 @@
+name: Deploy Ringue 8-Bit (Rust WASM)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Run Rust core tests
+        run: cargo test -p ringue-core
+      - name: Build ultra-light WASM frontend
+        run: cargo build --release --target wasm32-unknown-unknown -p ringue-wasm
+      - name: Assemble dist
+        run: |
+          mkdir -p dist
+          cp -r web/* dist/
+          cp target/wasm32-unknown-unknown/release/ringue_wasm.wasm dist/ringue_wasm.wasm
+          ls -lh dist/ringue_wasm.wasm
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

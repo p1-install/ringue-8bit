@@ -1,0 +1,7 @@
+[package]
+name = "ringue-server"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+ringue-core = { path = "../ringue-core" }

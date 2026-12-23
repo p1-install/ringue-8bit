@@ -1,0 +1,17 @@
+{
+  "name": "Ringue 8-Bit",
+  "short_name": "Ringue 8-Bit",
+  "description": "Boxe arcade retrô ultra leve em Rust + WebAssembly com multiplayer online.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0d1b",
+  "theme_color": "#ffd447",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' fill='%230b0d1b'/%3E%3Crect x='24' y='28' width='80' height='60' rx='10' fill='%23e63946'/%3E%3Crect x='34' y='38' width='26' height='12' fill='%23ff9aa8'/%3E%3Crect x='34' y='88' width='60' height='16' fill='%23ffd447'/%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml"
+    }
+  ]
+}

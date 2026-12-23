@@ -1,0 +1,26 @@
+{
+  "voice_id": "pNInz6obpgDQGcFmaJgB",
+  "model_id": "eleven_multilingual_v2",
+  "notes": "Troque voice_id por qualquer voz de locutor esportivo em pt-BR no painel da ElevenLabs.",
+  "lines": [
+    { "id": "round_1", "type": "tts", "text": "Round um!" },
+    { "id": "round_2", "type": "tts", "text": "Round dois!" },
+    { "id": "round_3", "type": "tts", "text": "Round final!" },
+    { "id": "fight", "type": "tts", "text": "Lute!" },
+    { "id": "counter", "type": "tts", "text": "Contra-ataque!" },
+    { "id": "knockdown", "type": "tts", "text": "Queda!" },
+    { "id": "knockout", "type": "tts", "text": "Nocaute!" },
+    { "id": "tko", "type": "tts", "text": "Nocaute técnico!" },
+    { "id": "you_win", "type": "tts", "text": "Vitória! Você venceu o combate!" },
+    { "id": "champion", "type": "tts", "text": "Temos um novo campeão mundial!" },
+    { "id": "game_over", "type": "tts", "text": "Fim de luta!" },
+    { "id": "intro_pedrada", "type": "tts", "text": "No canto vermelho, João Pedrada!" },
+    { "id": "intro_raio", "type": "tts", "text": "Na velocidade da luz, Bruna Raio!" },
+    { "id": "intro_martelo", "type": "tts", "text": "O campeão invicto, Titã Martelo!" }
+  ],
+  "sfx": [
+    { "id": "bell", "prompt": "Classic boxing ring brass bell ring ding ding ding, crisp arcade stadium echo", "duration_seconds": 1.6 },
+    { "id": "punch_heavy", "prompt": "Heavy retro arcade boxing punch impact crunch with brief stadium thump", "duration_seconds": 0.6 },
+    { "id": "crowd_cheer", "prompt": "Excited boxing arena crowd cheering roar burst, energetic sports atmosphere", "duration_seconds": 2.4 }
+  ]
+}

@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d1b">
+<meta name="description" content="Ringue 8-Bit: jogo de boxe em pixel art retrô feito em Rust + WebAssembly para celular e PC, com suporte multiplayer online.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Ringue 8-Bit — Boxe Arcade em Rust + WASM">
+<meta property="og:description" content="Jogue boxe em pixel art retrô direto no navegador (PC e celular). Ultra leve em Rust/WASM, 2P local e salas online Rei do Ringue.">
+<meta name="twitter:card" content="summary">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Ringue 8-Bit — Rust/WASM</title>
+<style>
+  :root {
+    --bg: #0b0d1b;
+    --surface: #161a31;
+    --surface-2: #222746;
+    --border: #3d4373;
+    --text: #f3f5ff;
+    --muted: #a6add6;
+    --gold: #ffd447;
+    --red: #ff4f64;
+    --cyan: #4de2ff;
+    --green: #4ef08a;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    overscroll-behavior: none;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: env(safe-area-inset-top, 6px) env(safe-area-inset-right, 8px) env(safe-area-inset-bottom, 10px) env(safe-area-inset-left, 8px);
+  }
+
+  .app {
+    width: 100%;
+    max-width: 760px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    background: var(--surface);
+    border: 2px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: var(--gold);
+  }
+
+  .badge {
+    font-size: 9px;
+    padding: 2px 5px;
+    border: 1px solid var(--cyan);
+    color: var(--cyan);
+    border-radius: 4px;
+    letter-spacing: 0.05em;
+  }
+
+  .modes, .utils {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .pill {
+    appearance: none;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 2px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+    text-transform: uppercase;
+  }
+
+  .pill:hover {
+    border-color: var(--gold);
+  }
+
+  .pill.active {
+    background: #20342b;
+    border-color: var(--green);
+    color: var(--green);
+  }
+
+  .online-panel {
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    background: var(--surface);
+    border: 2px solid var(--cyan);
+    border-radius: 8px;
+    font-size: 11px;
+  }
+
+  .online-panel.open {
+    display: flex;
+  }
+
+  .online-panel input {
+    background: var(--bg);
+    color: var(--text);
+    border: 2px solid var(--border);
+    border-radius: 5px;
+    padding: 5px 7px;
+    font-family: inherit;
+    font-size: 11px;
+    width: 112px;
+  }
+
+  .online-panel input.ws-url {
+    flex: 1 1 170px;
+    width: auto;
+  }
+
+  .online-status {
+    width: 100%;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .screen-wrap {
+    position: relative;
+    width: 100%;
+    max-width: 680px;
+    margin: 0 auto;
+    aspect-ratio: 4 / 3;
+    background: #090b18;
+    border: 3px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .flow-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.28;
+    pointer-events: none;
+    display: none;
+  }
+
+  canvas#game {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    touch-action: none;
+  }
+
+  .pad-wrap {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .pad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .btn {
+    appearance: none;
+    background: var(--surface);
+    color: var(--text);
+    border: 2px solid var(--border);
+    border-bottom-width: 4px;
+    border-radius: 8px;
+    min-height: 54px;
+    padding: 8px 4px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  .btn span {
+    font-size: 9px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .btn:active, .btn.pressed {
+    transform: translateY(2px);
+    border-bottom-width: 2px;
+    background: #2c335e;
+  }
+
+  .btn.def { border-color: #49a87a; color: #9ff7c9; }
+  .btn.pl { border-color: #488bc9; color: #9ed8ff; }
+  .btn.pr { border-color: #c9576a; color: #ffb0bc; }
+  .btn.esp { border-color: #c79f2a; color: var(--gold); background: #2b2416; }
+  .btn.esp.ready { border-color: var(--gold); background: #4a3b14; color: #fff6c2; }
+
+  .emotes {
+    display: none;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .emotes.open {
+    display: flex;
+  }
+
+  .legend {
+    text-align: center;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  .legend b {
+    color: var(--text);
+  }
+
+  .loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #090b18;
+    color: var(--gold);
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+  }
+
+  /* Phone Portrait */
+  @media (max-width: 520px) {
+    .pad-wrap {
+      grid-template-columns: 1fr;
+    }
+    .btn {
+      min-height: 50px;
+    }
+  }
+
+  /* Phone / Tablet Landscape: arcade handheld layout flanking the ring! */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .app {
+      max-width: 100%;
+    }
+    .legend {
+      display: none;
+    }
+    .stage {
+      grid-template-columns: 148px 1fr 148px;
+      gap: 8px;
+    }
+    .screen-wrap {
+      max-height: 76dvh;
+      width: auto;
+      max-width: 100%;
+    }
+    .pad-wrap {
+      display: contents;
+    }
+    #padLeft {
+      order: -1;
+      grid-template-columns: 1fr;
+    }
+    #padRight {
+      order: 1;
+      grid-template-columns: 1fr;
+    }
+    .btn {
+      min-height: 44px;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="brand">RINGUE 8-BIT <span class="badge">RUST WASM</span></div>
+    <div class="modes">
+      <button type="button" class="pill active" data-mode="0">Solo</button>
+      <button type="button" class="pill" data-mode="1">2P Local</button>
+      <button type="button" class="pill" data-mode="2">Online</button>
+    </div>
+    <div class="utils">
+      <button type="button" class="pill active" id="btnSound">Som: ON</button>
+      <button type="button" class="pill" id="btnPause">Pausa</button>
+      <button type="button" class="pill" id="btnRestart">Reiniciar</button>
+    </div>
+  </div>
+
+  <div class="online-panel" id="onlinePanel">
+    <input type="text" id="inName" placeholder="Seu nome" maxlength="14" value="BOXEADOR">
+    <input type="text" id="inRoom" placeholder="Sala (ex: RING)" maxlength="6" value="RING">
+    <input type="text" id="inWs" class="ws-url" placeholder="ws://localhost:8080">
+    <button type="button" class="pill active" id="btnConnect">Conectar</button>
+    <div class="online-status">
+      <span id="netRole">Desconectado (Rei do Ringue: até vários jogadores na mesma sala)</span>
+      <span id="netRoomInfo"></span>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="screen-wrap" id="screenWrap">
+      <img class="flow-bg" id="flowBg" alt="">
+      <canvas id="game" width="256" height="192" aria-label="Ringue 8-Bit em Rust WebAssembly"></canvas>
+      <div class="loading" id="loading">CARREGANDO WASM...</div>
+    </div>
+
+    <div class="pad-wrap">
+      <div class="pad" id="padLeft">
+        <button type="button" class="btn" data-act="1">← ESQ<span>A / ←</span></button>
+        <button type="button" class="btn def" data-act="3">↓ DEF<span>S / ↓</span></button>
+        <button type="button" class="btn" data-act="2">→ DIR<span>D / →</span></button>
+      </div>
+      <div class="pad" id="padRight">
+        <button type="button" class="btn pl" data-act="4">SOCO E<span>J / Z</span></button>
+        <button type="button" class="btn pr" data-act="5">SOCO D<span>K / X</span></button>
+        <button type="button" class="btn esp" id="btnSpecial" data-act="6">★ ESP<span>ESPAÇO</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="emotes" id="emoteBar">
+    <button type="button" class="pill" data-emote="1">👏 BOA!</button>
+    <button type="button" class="pill" data-emote="2">🔥 FOGO!</button>
+    <button type="button" class="pill" data-emote="3">😱 UOU!</button>
+  </div>
+
+  <div class="legend">
+    <b>Celular:</b> use os botões ou deslize no ringue (←/→ esquiva, ↓ defesa, toque para socar).
+    <b>PC:</b> teclado ou controle (Gamepad).
+    <b>2P Local:</b> P1 WASD+F/G | P2 Setas+K/L.
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

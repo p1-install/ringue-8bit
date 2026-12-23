@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Minimal RFC6455 WebSocket smoke test for ringue-server (2 players + 1 queue spectator)."""
+import base64
+import json
+import os
+import socket
+import struct
+import time
+
+
+def ws_connect(port: int):
+    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+    key = base64.b64encode(os.urandom(16)).decode()
+    req = (
+        f"GET / HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\n"
+        f"Upgrade: websocket\r\n"
+        f"Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        f"Sec-WebSocket-Version: 13\r\n\r\n"
+    )
+    s.sendall(req.encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        buf += s.recv(1024)
+    assert b"101 Switching Protocols" in buf, buf
+    return s
+
+
+def ws_send_text(s, text: str):
+    data = text.encode()
+    mask = os.urandom(4)
+    head = bytearray([0x81])
+    if len(data) < 126:
+        head.append(0x80 | len(data))
+    else:
+        head.append(0x80 | 126)
+        head.extend(struct.pack("!H", len(data)))
+    head.extend(mask)
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    s.sendall(head + masked)
+
+
+def ws_recv(s):
+    head = s.recv(2)
+    if len(head) < 2:
+        return None
+    op = head[0] & 0x0F
+    ln = head[1] & 0x7F
+    if ln == 126:
+        ln = struct.unpack("!H", s.recv(2))[0]
+    data = b""
+    while len(data) < ln:
+        data += s.recv(ln - len(data))
+    return op, data
+
+
+def main():
+    port = int(os.environ.get("PORT", "8089"))
+    c1 = ws_connect(port)
+    c2 = ws_connect(port)
+    c3 = ws_connect(port)
+
+    ws_send_text(c1, json.dumps({"t": "join", "room": "TEST", "name": "ALICE"}))
+    ws_send_text(c2, json.dumps({"t": "join", "room": "TEST", "name": "BOB"}))
+    ws_send_text(c3, json.dumps({"t": "join", "room": "TEST", "name": "CAROL"}))
+
+    roles = {}
+    bins = 0
+    t0 = time.time()
+    for s in (c1, c2, c3):
+        s.settimeout(0.5)
+
+    while time.time() - t0 < 2.2:
+        for name, s in (("c1", c1), ("c2", c2), ("c3", c3)):
+            try:
+                f = ws_recv(s)
+                if not f:
+                    continue
+                op, data = f
+                if op == 1:
+                    msg = json.loads(data.decode())
+                    if msg.get("t") == "role":
+                        roles[name] = msg["role"]
+                elif op == 2 and len(data) >= 32:
+                    bins += 1
+            except socket.timeout:
+                pass
+        if bins >= 2 and len(roles) == 3:
+            break
+
+    print("Roles:", roles, "Binary snapshots received:", bins)
+    assert set(roles.values()) == {"p1", "p2", "queue"}, roles
+    assert bins >= 1, "No binary state snapshots received!"
+
+    ws_send_text(c3, json.dumps({"t": "emote", "e": 2}))
+    time.sleep(0.2)
+    ws_send_text(c1, json.dumps({"t": "input", "a": 4, "d": 1}))
+    time.sleep(0.2)
+    for s in (c1, c2, c3):
+        s.close()
+    print("MULTIPLAYER SMOKE TEST PASSED!")
+
+
+if __name__ == "__main__":
+    main()

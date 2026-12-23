@@ -1,0 +1,14 @@
+[workspace]
+members = [
+  "crates/ringue-core",
+  "crates/ringue-wasm",
+  "crates/ringue-server",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
