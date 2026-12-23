@@ -52,9 +52,28 @@ pub extern "C" fn game_set_mode(mode: u32, opp_idx: u32) {
 }
 
 #[no_mangle]
+pub extern "C" fn game_select_opp(opp_idx: u32) {
+    unsafe {
+        let g = game_mut();
+        let len = ringue_core::ROSTER.len();
+        g.opp_index = (opp_idx as usize) % len;
+        g.p2 = ringue_core::Fighter::new(g.profile().max_hp);
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn game_start() {
     unsafe {
-        game_mut().setup_bout(0, true);
+        let g = game_mut();
+        let opp = g.opp_index;
+        g.setup_bout(opp, true);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn game_start_opp(opp_idx: u32) {
+    unsafe {
+        game_mut().setup_bout(opp_idx as usize, true);
     }
 }
 
@@ -85,6 +104,11 @@ pub extern "C" fn game_tick(dt_ms: f32) -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn game_tick_fx(dt_ms: f32) {
+    unsafe { game_mut().tick_fx_only(dt_ms / 1000.0) }
+}
+
+#[no_mangle]
 pub extern "C" fn game_haptic() -> u32 {
     unsafe { game_mut().pending_haptic as u32 }
 }
@@ -92,6 +116,51 @@ pub extern "C" fn game_haptic() -> u32 {
 #[no_mangle]
 pub extern "C" fn game_state() -> u32 {
     unsafe { game_mut().state as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_state_timer() -> f32 {
+    unsafe { game_mut().state_timer }
+}
+
+#[no_mangle]
+pub extern "C" fn game_paused() -> u32 {
+    unsafe { game_mut().paused as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_mode() -> u32 {
+    unsafe { game_mut().mode as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_opp_index() -> u32 {
+    unsafe { game_mut().opp_index as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_round() -> u32 {
+    unsafe { game_mut().round as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_max_rounds() -> u32 {
+    unsafe { game_mut().max_rounds as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_round_time() -> f32 {
+    unsafe { game_mut().round_time }
+}
+
+#[no_mangle]
+pub extern "C" fn game_score() -> u32 {
+    unsafe { game_mut().score }
+}
+
+#[no_mangle]
+pub extern "C" fn game_combo() -> u32 {
+    unsafe { game_mut().last_combo as u32 }
 }
 
 #[no_mangle]
@@ -105,9 +174,71 @@ pub extern "C" fn game_ref_count() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn game_mash() -> f32 {
+    unsafe { game_mut().mash_progress }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_hp() -> f32 {
+    unsafe { game_mut().p1.hp }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_max_hp() -> f32 {
+    unsafe { game_mut().p1.max_hp }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_stamina() -> f32 {
+    unsafe { game_mut().p1.stamina }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_kds() -> u32 {
+    unsafe { game_mut().p1.knockdowns as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_round_kds() -> u32 {
+    unsafe { game_mut().p1.round_kds as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p1_exhaust() -> u32 {
+    unsafe { (game_mut().p1.exhaust_timer > 0.0) as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_hp() -> f32 {
+    unsafe { game_mut().p2.hp }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_max_hp() -> f32 {
+    unsafe { game_mut().p2.max_hp }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_kds() -> u32 {
+    unsafe { game_mut().p2.knockdowns as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_p2_guarding() -> u32 {
+    unsafe { game_mut().p2.guarding as u32 }
+}
+
+#[no_mangle]
+pub extern "C" fn game_render_transparent(transparent_bg: u32) {
+    unsafe {
+        render_game(&mut *FB.0.get(), game_mut(), transparent_bg != 0);
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn game_render() {
     unsafe {
-        render_game(&mut *FB.0.get(), game_mut());
+        render_game(&mut *FB.0.get(), game_mut(), true);
     }
 }
 

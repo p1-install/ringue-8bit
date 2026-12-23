@@ -3,26 +3,37 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#0b0d1b">
-<meta name="description" content="Ringue 8-Bit: jogo de boxe em pixel art retrô feito em Rust + WebAssembly para celular e PC, com suporte multiplayer online.">
+<meta name="theme-color" content="#0a0809">
+<meta name="description" content="Ringue 8-Bit: jogo de boxe arcade em pixel art para PC e celular, com modo solo, 2P local e duelos online para Discord.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Ringue 8-Bit — Boxe Arcade em Rust + WASM">
-<meta property="og:description" content="Jogue boxe em pixel art retrô direto no navegador (PC e celular). Ultra leve em Rust/WASM, 2P local e salas online Rei do Ringue.">
+<meta property="og:title" content="Ringue 8-Bit — Boxe Arcade">
+<meta property="og:description" content="Boxe arcade em pixel art retrô direto no navegador. Solo, 2P local e salas online (.boxe) para resolver qualquer treta no ringue.">
 <meta name="twitter:card" content="summary">
 <link rel="manifest" href="manifest.webmanifest">
-<title>Ringue 8-Bit — Rust/WASM</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800;1,900&family=Press+Start+2P&display=swap" rel="stylesheet">
+<title>Ringue 8-Bit</title>
 <style>
   :root {
-    --bg: #0b0d1b;
-    --surface: #161a31;
-    --surface-2: #222746;
-    --border: #3d4373;
-    --text: #f3f5ff;
-    --muted: #a6add6;
-    --gold: #ffd447;
-    --red: #ff4f64;
-    --cyan: #4de2ff;
-    --green: #4ef08a;
+    --void: #090708;
+    --panel: rgba(14, 11, 13, 0.90);
+    --panel-solid: #120e10;
+    --ink: #f7efe0;
+    --muted: #b3a694;
+    --gold: #f5b82e;
+    --gold-hi: #ffe38f;
+    --gold-dk: #9e6a0c;
+    --red: #e83848;
+    --red-hi: #ff7e8a;
+    --blue: #2f80ff;
+    --blue-hi: #7cb6ff;
+    --green: #42e388;
+    --display: "Barlow Condensed", Impact, "Arial Narrow", sans-serif;
+    --pixel: "Press Start 2P", ui-monospace, monospace;
+    --cut: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+    --cut-sm: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+    --stage-filter: none;
   }
 
   * {
@@ -33,382 +44,1335 @@
   html, body {
     margin: 0;
     padding: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    min-height: 100dvh;
-    overflow-x: hidden;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--void);
+    color: var(--ink);
+    font-family: var(--display);
     overscroll-behavior: none;
+    user-select: none;
   }
 
-  body {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: env(safe-area-inset-top, 6px) env(safe-area-inset-right, 8px) env(safe-area-inset-bottom, 10px) env(safe-area-inset-left, 8px);
-  }
-
-  .flow-backdrop {
+  /* Atmospheric full-bleed ringside backdrop */
+  .outer-bg {
     position: fixed;
-    inset: 0;
+    inset: -20px;
     background-position: center;
     background-size: cover;
-    opacity: 0;
-    transition: opacity 0.4s ease;
+    filter: blur(18px) brightness(0.24) saturate(1.15);
+    transform: scale(1.05);
     pointer-events: none;
     z-index: 0;
-    filter: saturate(1.1) brightness(0.32);
+    transition: filter 0.45s ease;
   }
 
-  .flow-backdrop.loaded {
-    opacity: 1;
+  .outer-bg::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 42%, transparent 25%, rgba(6, 4, 5, 0.92) 90%);
   }
 
-  .app {
+  .shell {
     position: relative;
     z-index: 1;
     width: 100%;
-    max-width: 760px;
+    height: 100dvh;
     display: flex;
     flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: env(safe-area-inset-top, 6px) env(safe-area-inset-right, 8px) env(safe-area-inset-bottom, 6px) env(safe-area-inset-left, 8px);
     gap: 8px;
   }
 
-  .topbar {
+  /* Quiet corner utilities (monochrome crisp SVGs, zero HUD overlap) */
+  .corner-tools {
+    position: fixed;
+    top: max(10px, env(safe-area-inset-top, 10px));
+    right: max(10px, env(safe-area-inset-right, 10px));
+    z-index: 40;
     display: flex;
+    gap: 6px;
+  }
+
+  .mobile-bar {
+    display: none;
+    width: 100%;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 6px 10px;
-    background: var(--surface);
-    border: 2px solid var(--border);
-    border-radius: 8px;
+    padding: 0 2px;
   }
 
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
+  .mobile-brand {
+    font-size: 15px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.1em;
     color: var(--gold);
-  }
-
-  .badge {
-    font-size: 9px;
-    padding: 2px 5px;
-    border: 1px solid var(--cyan);
-    color: var(--cyan);
-    border-radius: 4px;
-    letter-spacing: 0.05em;
-  }
-
-  .modes, .utils {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-
-  .pill {
-    appearance: none;
-    background: var(--surface-2);
-    color: var(--text);
-    border: 2px solid var(--border);
-    border-radius: 6px;
-    padding: 5px 9px;
-    font-family: inherit;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    user-select: none;
     text-transform: uppercase;
   }
 
-  .pill:hover {
-    border-color: var(--gold);
-  }
-
-  .pill.active {
-    background: #20342b;
-    border-color: var(--green);
-    color: var(--green);
-  }
-
-  .online-panel {
-    display: none;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 10px;
-    background: var(--surface);
-    border: 2px solid var(--cyan);
-    border-radius: 8px;
-    font-size: 11px;
-  }
-
-  .online-panel.open {
-    display: flex;
-  }
-
-  .online-panel input {
-    background: var(--bg);
-    color: var(--text);
-    border: 2px solid var(--border);
-    border-radius: 5px;
-    padding: 5px 7px;
-    font-family: inherit;
-    font-size: 11px;
-    width: 112px;
-  }
-
-  .online-panel input.ws-url {
-    flex: 1 1 170px;
-    width: auto;
-  }
-
-  .online-status {
-    width: 100%;
-    color: var(--muted);
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .stage {
+  .tool-btn {
+    appearance: none;
+    width: 34px;
+    height: 34px;
     display: grid;
-    grid-template-columns: 1fr;
-    gap: 8px;
-    align-items: center;
+    place-items: center;
+    background: rgba(14, 11, 13, 0.82);
+    color: var(--ink);
+    border: 1px solid rgba(245, 184, 46, 0.35);
+    border-radius: 3px;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s, transform 0.08s;
+  }
+  .tool-btn svg {
+    width: 17px;
+    height: 17px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2.1;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
-  .screen-wrap {
-    position: relative;
+  .tool-btn:hover {
+    border-color: var(--gold);
+    color: var(--gold);
+    background: rgba(34, 24, 18, 0.94);
+  }
+
+  .tool-btn:active {
+    transform: scale(0.94);
+  }
+
+  .tool-btn.off {
+    color: var(--muted);
+    opacity: 0.55;
+  }
+
+  .tool-btn.active {
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+
+  .mobile-tip {
+    display: none;
     width: 100%;
-    max-width: 680px;
-    margin: 0 auto;
-    aspect-ratio: 4 / 3;
-    background: #090b18;
-    border: 3px solid var(--border);
-    border-radius: 8px;
-    overflow: hidden;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 4px 0;
   }
 
-  .flow-bg {
+  /* Main 4:3 Ring Viewport */
+  .stage-wrap {
+    position: relative;
+    width: min(100%, calc((100dvh - 78px) * 4 / 3), 980px);
+    aspect-ratio: 4 / 3;
+    background: #0d0a0c;
+    border: 2px solid rgba(245, 184, 46, 0.55);
+    box-shadow:
+      0 24px 64px rgba(0, 0, 0, 0.78),
+      0 0 0 1px rgba(0, 0, 0, 0.9),
+      inset 0 0 40px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  /* Gorgeous Google Flow Pixel Arena Layer */
+  .arena-art {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
-    opacity: 0.28;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    filter: var(--stage-filter);
+    transition: filter 0.45s ease;
     pointer-events: none;
-    display: none;
   }
 
+  /* Dynamic opponent atmosphere tinting */
+  .stage-wrap[data-opp="1"] {
+    --stage-filter: hue-rotate(195deg) saturate(1.18) brightness(0.92);
+  }
+  .stage-wrap[data-opp="2"] {
+    --stage-filter: hue-rotate(-28deg) saturate(1.22) contrast(1.06) brightness(0.92);
+  }
+
+  /* Subtle warm spotlight & ringside vignette */
+  .arena-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 68% 58% at 50% 48%, rgba(255, 228, 150, 0.08) 0%, transparent 55%),
+      radial-gradient(ellipse 90% 85% at 50% 54%, transparent 52%, rgba(8, 6, 7, 0.58) 100%);
+  }
+
+  /* Camera flash bulbs overlay */
+  .flashbulb {
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #fff9e6;
+    box-shadow: 0 0 12px 5px rgba(255, 240, 190, 0.7);
+    opacity: 0;
+    pointer-events: none;
+    animation: bulb 4.2s infinite;
+  }
+  .flashbulb.b1 { top: 34%; left: 14%; animation-delay: 0.4s; }
+  .flashbulb.b2 { top: 38%; right: 16%; animation-delay: 1.9s; }
+  .flashbulb.b3 { top: 44%; left: 26%; animation-delay: 3.1s; }
+  .flashbulb.b4 { top: 32%; right: 28%; animation-delay: 2.6s; }
+  @keyframes bulb {
+    0%, 92%, 100% { opacity: 0; transform: scale(0.4); }
+    94% { opacity: 0.9; transform: scale(1.3); }
+    97% { opacity: 0; transform: scale(0.6); }
+  }
+
+  /* Subtle scanline grain for cohesion */
+  .scanlines {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(0, 0, 0, 0.09) 3px
+    );
+  }
+
+  /* Transparent 320×240 Rust WASM Canvas */
   canvas#game {
-    position: relative;
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     display: block;
     image-rendering: pixelated;
     image-rendering: crisp-edges;
     touch-action: none;
+    z-index: 2;
   }
 
-  .pad-wrap {
+  /* === IN-FIGHT HUD (top edge, razor sharp) === */
+  .hud {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 6;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: start;
+    gap: 10px;
+    padding: 10px 14px 16px;
+    background: linear-gradient(to bottom, rgba(8, 6, 7, 0.88) 0%, rgba(8, 6, 7, 0.45) 65%, transparent 100%);
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-8px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+
+  .hud.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .fighter-hud {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .fighter-hud.p2 {
+    align-items: flex-end;
+  }
+
+  .fighter-head {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    line-height: 1;
+  }
+
+  .fighter-hud.p2 .fighter-head {
+    flex-direction: row-reverse;
+  }
+
+  .corner-pip {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    padding: 1px 5px;
+    clip-path: var(--cut-sm);
+    text-transform: uppercase;
+  }
+  .corner-pip.p1 { background: var(--blue); color: #fff; }
+  .corner-pip.p2 { background: var(--red); color: #fff; }
+
+  .fighter-name {
+    font-size: clamp(16px, 2.8vw, 24px);
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-shadow: 0 2px 0 #000;
+    white-space: nowrap;
+  }
+
+  .hp-track {
+    position: relative;
+    width: 100%;
+    height: clamp(13px, 2vw, 18px);
+    background: rgba(8, 6, 8, 0.92);
+    border: 2px solid #f2e8d4;
+    clip-path: var(--cut);
+    overflow: hidden;
+    box-shadow: 0 3px 0 rgba(0, 0, 0, 0.75);
+  }
+
+  .hp-trail {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: var(--gold-hi);
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .hp-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    transition: width 0.08s linear;
+  }
+
+  .fighter-hud.p1 .hp-trail,
+  .fighter-hud.p1 .hp-fill {
+    left: 0;
+  }
+  .fighter-hud.p1 .hp-fill {
+    background: linear-gradient(to bottom, #6cf5a4 0%, #27c76f 55%, #168a4b 100%);
+  }
+  .fighter-hud.p1 .hp-fill.warn {
+    background: linear-gradient(to bottom, #ffe38f 0%, #f5b82e 55%, #b57a0d 100%);
+  }
+  .fighter-hud.p1 .hp-fill.crit {
+    background: linear-gradient(to bottom, #ff8694 0%, #e83848 55%, #991824 100%);
+  }
+
+  .fighter-hud.p2 .hp-trail,
+  .fighter-hud.p2 .hp-fill {
+    right: 0;
+  }
+  .fighter-hud.p2 .hp-fill {
+    background: linear-gradient(to bottom, #ff7e8a 0%, #e83848 55%, #9c1a27 100%);
+  }
+
+  .sub-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .fighter-hud.p2 .sub-row {
+    justify-content: flex-end;
+  }
+
+  .stam-track {
+    position: relative;
+    flex: 1 1 auto;
+    max-width: 120px;
+    height: 6px;
+    background: rgba(8, 6, 8, 0.85);
+    border: 1px solid rgba(242, 232, 212, 0.6);
+    clip-path: var(--cut-sm);
+    overflow: hidden;
+  }
+
+  .stam-fill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(to right, #2f80ff, #6fe4ff);
+    transition: width 0.08s linear;
+  }
+
+  .stam-fill.exhausted {
+    background: #ff4f73;
+    animation: pulse-fast 0.35s infinite alternate;
+  }
+
+  .stars {
+    display: flex;
+    gap: 3px;
+    align-items: center;
+  }
+
+  .star {
+    font-size: clamp(13px, 1.9vw, 17px);
+    line-height: 1;
+    color: rgba(255, 255, 255, 0.16);
+    text-shadow: 0 1px 0 #000;
+    transition: transform 0.18s cubic-bezier(0.2, 1.5, 0.4, 1), color 0.15s;
+  }
+
+  .star.on {
+    color: var(--gold);
+    text-shadow: 0 0 10px rgba(245, 184, 46, 0.9), 0 1px 0 #000;
+    transform: scale(1.18);
+  }
+
+  .kds {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .kd-label {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+
+  .kd-pip {
+    width: 10px;
+    height: 7px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(242, 232, 212, 0.4);
+    clip-path: var(--cut-sm);
+  }
+
+  .kd-pip.on {
+    background: var(--gold);
+    border-color: var(--gold-hi);
+    box-shadow: 0 0 8px rgba(245, 184, 46, 0.7);
+  }
+
+  .guard-chip {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    padding: 1px 6px;
+    background: rgba(47, 128, 255, 0.25);
+    border: 1px solid var(--blue-hi);
+    color: var(--blue-hi);
+    clip-path: var(--cut-sm);
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .guard-chip.on { opacity: 1; }
+
+  /* Center Clock Plaque */
+  .clock-box {
+    min-width: clamp(74px, 11vw, 96px);
+    padding: 4px 10px 6px;
+    background: rgba(14, 10, 12, 0.94);
+    border: 2px solid var(--gold);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 7px 100%);
+    text-align: center;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.7);
+  }
+
+  .clock-round {
+    font-family: var(--display);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    color: var(--gold);
+    line-height: 1.1;
+  }
+
+  .clock-time {
+    font-family: var(--pixel);
+    font-size: clamp(13px, 2vw, 17px);
+    color: var(--ink);
+    line-height: 1.35;
+    letter-spacing: 0.04em;
+  }
+  .clock-time.low {
+    color: var(--red-hi);
+    animation: pulse-fast 0.4s infinite alternate;
+  }
+
+  .clock-score {
+    font-family: var(--pixel);
+    font-size: 8px;
+    color: var(--muted);
+    letter-spacing: 0.08em;
+    margin-top: 2px;
+  }
+
+  /* Combo Callout */
+  .combo-badge {
+    position: absolute;
+    left: 16px;
+    top: 24%;
+    z-index: 7;
+    pointer-events: none;
+    transform: rotate(-4deg) scale(0.7);
+    opacity: 0;
+    transition: opacity 0.14s, transform 0.14s cubic-bezier(0.2, 1.5, 0.4, 1);
+  }
+  .combo-badge.show {
+    opacity: 1;
+    transform: rotate(-4deg) scale(1);
+  }
+  .combo-num {
+    font-size: clamp(34px, 6vw, 52px);
+    font-weight: 900;
+    font-style: italic;
+    line-height: 0.85;
+    color: var(--gold);
+    text-shadow: 0 4px 0 #7a2600, 0 0 18px rgba(245, 184, 46, 0.65);
+  }
+  .combo-lbl {
+    font-size: 14px;
+    font-weight: 900;
+    letter-spacing: 0.18em;
+    color: var(--ink);
+    text-shadow: 0 2px 0 #000;
+  }
+
+  /* === OVERLAYS (Title / Intro / Count / Verdict / Pause) === */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: clamp(12px, 3vw, 24px);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  .overlay.show {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Title Screen: Poster Framing (leaves center wide open for shadow-boxing rival!) */
+  .title-top {
+    text-align: center;
+    margin-top: 2px;
+  }
+
+  .title-kicker {
+    display: inline-block;
+    font-size: clamp(11px, 1.7vw, 13px);
+    font-weight: 800;
+    letter-spacing: 0.24em;
+    color: var(--gold-hi);
+    text-transform: uppercase;
+    padding: 2px 12px;
+    background: rgba(14, 10, 12, 0.82);
+    border-top: 1px solid var(--gold);
+    border-bottom: 1px solid var(--gold);
+    margin-bottom: 6px;
+  }
+
+  .title-logo {
+    margin: 0;
+    font-size: clamp(46px, 9.5vw, 84px);
+    font-weight: 900;
+    font-style: italic;
+    line-height: 0.86;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    background: linear-gradient(180deg, #fff6cf 0%, #f5b82e 52%, #c96f0a 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 5px 0 #1f0a06) drop-shadow(0 10px 24px rgba(0, 0, 0, 0.85));
+  }
+
+  .title-bottom {
+    width: 100%;
+    max-width: 540px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 9px;
+    padding: 12px 14px 10px;
+    background: linear-gradient(to top, rgba(9, 7, 8, 0.94) 55%, rgba(9, 7, 8, 0.55) 100%);
+    border-top: 2px solid var(--gold);
+    backdrop-filter: blur(2px);
+  }
+
+  .rival-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    width: 100%;
+  }
+
+  .rival-card {
+    appearance: none;
+    background: rgba(24, 18, 20, 0.88);
+    color: var(--ink);
+    border: 1px solid rgba(247, 239, 224, 0.22);
+    border-left: 3px solid var(--muted);
+    padding: 5px 8px;
+    text-align: left;
+    cursor: pointer;
+    font-family: var(--display);
+    clip-path: var(--cut-sm);
+    transition: transform 0.1s, border-color 0.15s, background 0.15s;
+  }
+
+  .rival-card:hover {
+    border-color: var(--gold);
+    background: rgba(38, 28, 24, 0.95);
+  }
+
+  .rival-card.active {
+    background: rgba(56, 38, 16, 0.95);
+    border-color: var(--gold);
+    border-left: 4px solid var(--gold);
+    transform: translateY(-2px);
+  }
+
+  .rival-card b {
+    display: block;
+    font-size: clamp(14px, 2.2vw, 18px);
+    font-weight: 900;
+    font-style: italic;
+    line-height: 1.05;
+    letter-spacing: 0.03em;
+  }
+
+  .rival-card span {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.06em;
+  }
+
+  .cta-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .btn-play {
+    appearance: none;
+    flex: 1 1 auto;
+    height: 46px;
+    border: 2px solid var(--gold-hi);
+    background: linear-gradient(180deg, #ffd154 0%, #f5b82e 55%, #cf7b0a 100%);
+    color: #160c05;
+    font-family: var(--display);
+    font-size: clamp(20px, 3vw, 25px);
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    clip-path: var(--cut);
+    cursor: pointer;
+    box-shadow: 0 4px 0 #5f3102, 0 8px 22px rgba(245, 184, 46, 0.35);
+    transition: transform 0.08s, filter 0.12s;
+  }
+
+  .btn-play:hover {
+    filter: brightness(1.08);
+  }
+
+  .btn-play:active {
+    transform: translateY(2px);
+    box-shadow: 0 2px 0 #5f3102;
+  }
+
+  .btn-alt {
+    appearance: none;
+    height: 46px;
+    padding: 0 14px;
+    border: 1px solid rgba(247, 239, 224, 0.32);
+    background: rgba(20, 15, 18, 0.9);
+    color: var(--ink);
+    font-family: var(--display);
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    clip-path: var(--cut);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.12s, background 0.12s;
+  }
+
+  .btn-alt:hover, .btn-alt.active {
+    border-color: var(--gold);
+    color: var(--gold);
+    background: rgba(42, 30, 18, 0.95);
+  }
+
+  /* Centered Banner Overlays (Intro, Count, Verdict, Pause) */
+  .overlay.center {
+    justify-content: center;
+    background: rgba(8, 6, 7, 0.25);
+  }
+
+  .banner-card {
+    min-width: min(88%, 410px);
+    padding: 18px 24px 20px;
+    background: rgba(11, 8, 10, 0.92);
+    border-top: 3px solid var(--gold);
+    border-bottom: 3px solid var(--gold);
+    text-align: center;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.85);
+    animation: banner-in 0.2s cubic-bezier(0.18, 1.3, 0.4, 1);
+  }
+
+  @keyframes banner-in {
+    from { transform: scale(0.92); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+
+  .banner-card.red { border-color: var(--red); }
+  .banner-card.green { border-color: var(--green); }
+
+  .banner-sub {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.2em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .banner-title {
+    margin: 4px 0;
+    font-size: clamp(38px, 8vw, 64px);
+    font-weight: 900;
+    font-style: italic;
+    line-height: 0.92;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--gold);
+    text-shadow: 0 4px 0 #000;
+  }
+
+  .banner-card.red .banner-title { color: var(--red-hi); }
+  .banner-card.green .banner-title { color: var(--green); }
+
+  .banner-tip {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+    margin-top: 6px;
+  }
+
+  .banner-actions {
+    margin-top: 14px;
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .count-num {
+    font-size: clamp(72px, 16vw, 130px);
+    font-weight: 900;
+    font-style: italic;
+    line-height: 0.9;
+    color: var(--gold);
+    text-shadow: 0 6px 0 #4d1900, 0 0 36px rgba(245, 184, 46, 0.7);
+  }
+  .count-num.danger {
+    color: var(--red-hi);
+    text-shadow: 0 6px 0 #3f050b, 0 0 36px rgba(232, 56, 72, 0.8);
+  }
+
+  .mash-track {
+    width: 100%;
+    height: 12px;
+    margin: 12px auto 0;
+    background: rgba(255, 255, 255, 0.1);
+    border: 2px solid var(--ink);
+    clip-path: var(--cut-sm);
+    overflow: hidden;
+  }
+  .mash-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--gold), var(--green));
+    transition: width 0.06s linear;
+  }
+
+  /* Online / Discord .boxe Drawer */
+  .online-drawer {
+    position: absolute;
+    inset: auto 12px 12px 12px;
+    z-index: 25;
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    background: rgba(11, 9, 10, 0.95);
+    border: 2px solid var(--gold);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.9);
+  }
+  .online-drawer.open { display: flex; }
+
+  .online-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
   }
+  .online-head b {
+    font-size: 18px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.08em;
+    color: var(--gold);
+  }
 
-  .pad {
+  .online-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .online-fields input {
+    background: #1a1517;
+    color: var(--ink);
+    border: 1px solid rgba(247, 239, 224, 0.25);
+    padding: 7px 9px;
+    font-family: var(--display);
+    font-size: 15px;
+    font-weight: 700;
+    width: 112px;
+  }
+  .online-fields input:focus {
+    outline: none;
+    border-color: var(--gold);
+  }
+  .online-fields input.ws-url {
+    flex: 1 1 180px;
+    width: auto;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+  }
+
+  .online-status {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .emote-row {
+    display: none;
+    gap: 6px;
+    justify-content: center;
+  }
+  .emote-row.open { display: flex; }
+
+  .emote-btn {
+    appearance: none;
+    background: rgba(24, 18, 20, 0.9);
+    color: var(--ink);
+    border: 1px solid rgba(245, 184, 46, 0.45);
+    padding: 5px 12px;
+    font-family: var(--display);
+    font-size: 14px;
+    font-weight: 800;
+    clip-path: var(--cut-sm);
+    cursor: pointer;
+  }
+  .emote-btn:hover { border-color: var(--gold); color: var(--gold); }
+
+  /* Desktop live keycap strip (replaces bloated mobile buttons!) */
+  .keycap-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    min-height: 32px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .key-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+
+  .key {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    background: rgba(20, 15, 18, 0.9);
+    border: 1px solid rgba(247, 239, 224, 0.35);
+    border-bottom: 3px solid rgba(247, 239, 224, 0.25);
+    border-radius: 3px;
+    color: var(--ink);
+    font-family: var(--display);
+    font-size: 12px;
+    font-weight: 900;
+    transition: transform 0.06s, background 0.08s, border-color 0.08s, color 0.08s;
+  }
+
+  .key.lit {
+    background: var(--gold);
+    color: #160c05;
+    border-color: var(--gold-hi);
+    transform: translateY(2px);
+    box-shadow: 0 0 12px rgba(245, 184, 46, 0.65);
+  }
+
+  .key.esp.ready {
+    border-color: var(--gold);
+    color: var(--gold);
+    animation: pulse-gold 0.8s infinite alternate;
+  }
+
+  @keyframes pulse-gold {
+    from { box-shadow: 0 0 2px rgba(245, 184, 46, 0.3); }
+    to { box-shadow: 0 0 14px rgba(245, 184, 46, 0.9); }
+  }
+  @keyframes pulse-fast {
+    from { opacity: 1; }
+    to { opacity: 0.45; }
+  }
+
+  /* Touch Pad Cockpit (auto-shown on mobile/touch or toggled on PC) */
+  .touch-dock {
+    display: none;
+    width: 100%;
+    max-width: 680px;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .touch-dock.show {
+    display: grid;
+  }
+  .touch-dock.show + .keycap-bar {
+    display: none;
+  }
+
+  .tpad {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 6px;
   }
 
-  .btn {
+  .tbtn {
     appearance: none;
-    background: var(--surface);
-    color: var(--text);
-    border: 2px solid var(--border);
-    border-bottom-width: 4px;
-    border-radius: 8px;
-    min-height: 54px;
-    padding: 8px 4px;
-    font-family: inherit;
-    font-size: 12px;
-    font-weight: 800;
-    cursor: pointer;
+    min-height: 58px;
+    background: rgba(18, 14, 16, 0.92);
+    color: var(--ink);
+    border: 2px solid rgba(247, 239, 224, 0.28);
+    border-bottom: 4px solid rgba(0, 0, 0, 0.7);
+    clip-path: var(--cut-sm);
+    font-family: var(--display);
+    font-size: 16px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
+    line-height: 1;
     gap: 2px;
-    user-select: none;
+    cursor: pointer;
     touch-action: manipulation;
   }
 
-  .btn span {
-    font-size: 9px;
+  .tbtn small {
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 700;
     color: var(--muted);
-    font-weight: 600;
-  }
-
-  .btn:active, .btn.pressed {
-    transform: translateY(2px);
-    border-bottom-width: 2px;
-    background: #2c335e;
-  }
-
-  .btn.def { border-color: #49a87a; color: #9ff7c9; }
-  .btn.pl { border-color: #488bc9; color: #9ed8ff; }
-  .btn.pr { border-color: #c9576a; color: #ffb0bc; }
-  .btn.esp { border-color: #c79f2a; color: var(--gold); background: #2b2416; }
-  .btn.esp.ready { border-color: var(--gold); background: #4a3b14; color: #fff6c2; }
-
-  .emotes {
-    display: none;
-    justify-content: center;
-    gap: 8px;
-  }
-
-  .emotes.open {
-    display: flex;
-  }
-
-  .legend {
-    text-align: center;
-    font-size: 11px;
-    color: var(--muted);
-    line-height: 1.5;
-  }
-
-  .legend b {
-    color: var(--text);
-  }
-
-  .loading {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #090b18;
-    color: var(--gold);
-    font-size: 13px;
-    font-weight: 800;
     letter-spacing: 0.08em;
   }
 
-  /* Phone Portrait */
-  @media (max-width: 520px) {
-    .pad-wrap {
-      grid-template-columns: 1fr;
+  .tbtn.def { border-color: rgba(66, 227, 136, 0.65); color: #a7ffce; }
+  .tbtn.pl { border-color: rgba(47, 128, 255, 0.75); color: #a6cbff; }
+  .tbtn.pr { border-color: rgba(232, 56, 72, 0.75); color: #ffb2ba; }
+  .tbtn.esp {
+    border-color: rgba(245, 184, 46, 0.7);
+    color: var(--gold);
+    background: rgba(42, 30, 12, 0.94);
+  }
+  .tbtn.esp.ready {
+    background: linear-gradient(180deg, #ffd154, #cf7b0a);
+    color: #160c05;
+    border-color: var(--gold-hi);
+    animation: pulse-gold 0.75s infinite alternate;
+  }
+  .tbtn.esp.ready small { color: #3a1f00; }
+
+  .tbtn.pressed, .tbtn:active {
+    transform: translateY(3px);
+    border-bottom-width: 1px;
+    filter: brightness(1.22);
+  }
+
+  /* Loading curtain */
+  .loading {
+    position: absolute;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: #0a0809;
+    color: var(--gold);
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 0.16em;
+  }
+
+  /* Touch devices automatically switch to ergonomic thumb dock */
+  @media (hover: none) and (pointer: coarse), (max-width: 680px) {
+    .touch-dock {
+      display: grid;
     }
-    .btn {
-      min-height: 50px;
+    .keycap-bar {
+      display: none;
+    }
+    .stage-wrap {
+      width: min(100%, calc((100dvh - 150px) * 4 / 3));
     }
   }
 
-  /* Phone / Tablet Landscape: arcade handheld layout flanking the ring! */
-  @media (orientation: landscape) and (max-height: 520px) {
-    .app {
-      max-width: 100%;
+  @media (max-width: 680px) {
+    .shell {
+      justify-content: space-between;
+      padding: max(8px, env(safe-area-inset-top, 8px)) 8px max(10px, env(safe-area-inset-bottom, 10px));
+      gap: 10px;
     }
-    .legend {
-      display: none;
+    .mobile-bar {
+      display: flex;
     }
-    .stage {
-      grid-template-columns: 148px 1fr 148px;
+    .corner-tools {
+      position: static;
+      gap: 5px;
+    }
+    .tool-btn {
+      width: 32px;
+      height: 32px;
+    }
+    .stage-wrap {
+      width: 100%;
+      flex: 0 0 auto;
+    }
+    .mobile-tip {
+      display: block;
+    }
+    .touch-dock {
+      grid-template-columns: 1fr;
       gap: 8px;
+      margin-top: 0;
     }
-    .screen-wrap {
-      max-height: 76dvh;
+    .tbtn {
+      min-height: 76px;
+      font-size: 18px;
+    }
+    .banner-card {
+      min-width: 82%;
+      padding: 12px 14px;
+    }
+    .banner-title {
+      font-size: 36px;
+    }
+    .title-bottom {
+      padding: 8px 10px;
+      gap: 6px;
+    }
+    .rival-card b { font-size: 13px; }
+    .btn-play, .btn-alt { height: 40px; font-size: 17px; }
+  }
+
+  /* Mobile Landscape: arcade handheld cockpit flanking the ring */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .shell {
+      display: grid;
+      grid-template-columns: 140px 1fr 140px;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+    }
+    .stage-wrap {
+      grid-column: 2;
+      justify-self: center;
+      height: 94dvh;
       width: auto;
       max-width: 100%;
     }
-    .pad-wrap {
+    .touch-dock {
       display: contents;
     }
     #padLeft {
-      order: -1;
+      grid-column: 1;
+      grid-row: 1;
       grid-template-columns: 1fr;
     }
     #padRight {
-      order: 1;
+      grid-column: 3;
+      grid-row: 1;
       grid-template-columns: 1fr;
     }
-    .btn {
-      min-height: 44px;
-    }
+    .tbtn { min-height: 48px; }
+    .keycap-bar { display: none; }
   }
 </style>
 </head>
 <body>
-<div class="flow-backdrop" id="flowBackdrop"></div>
-<div class="app">
-  <div class="topbar">
-    <div class="brand">RINGUE 8-BIT <span class="badge">RUST WASM</span></div>
-    <div class="modes">
-      <button type="button" class="pill active" data-mode="0">Solo</button>
-      <button type="button" class="pill" data-mode="1">2P Local</button>
-      <button type="button" class="pill" data-mode="2">Online</button>
-    </div>
-    <div class="utils">
-      <button type="button" class="pill active" id="btnSound">Som: ON</button>
-      <button type="button" class="pill" id="btnPause">Pausa</button>
-      <button type="button" class="pill" id="btnRestart">Reiniciar</button>
-    </div>
-  </div>
+<div class="outer-bg" id="outerBg"></div>
 
-  <div class="online-panel" id="onlinePanel">
-    <input type="text" id="inName" placeholder="Seu nome" maxlength="14" value="BOXEADOR">
-    <input type="text" id="inRoom" placeholder="Sala (ex: RING)" maxlength="6" value="RING">
-    <input type="text" id="inWs" class="ws-url" placeholder="ws://localhost:8080">
-    <button type="button" class="pill active" id="btnConnect">Conectar</button>
-    <div class="online-status">
-      <span id="netRole">Desconectado (Rei do Ringue: até vários jogadores na mesma sala)</span>
-      <span id="netRoomInfo"></span>
-    </div>
-  </div>
-
-  <div class="stage">
-    <div class="screen-wrap" id="screenWrap">
-      <img class="flow-bg" id="flowBg" alt="">
-      <canvas id="game" width="256" height="192" aria-label="Ringue 8-Bit em Rust WebAssembly"></canvas>
-      <div class="loading" id="loading">CARREGANDO WASM...</div>
-    </div>
-
-    <div class="pad-wrap">
-      <div class="pad" id="padLeft">
-        <button type="button" class="btn" data-act="1">← ESQ<span>A / ←</span></button>
-        <button type="button" class="btn def" data-act="3">↓ DEF<span>S / ↓</span></button>
-        <button type="button" class="btn" data-act="2">→ DIR<span>D / →</span></button>
-      </div>
-      <div class="pad" id="padRight">
-        <button type="button" class="btn pl" data-act="4">SOCO E<span>J / Z</span></button>
-        <button type="button" class="btn pr" data-act="5">SOCO D<span>K / X</span></button>
-        <button type="button" class="btn esp" id="btnSpecial" data-act="6">★ ESP<span>ESPAÇO</span></button>
-      </div>
-    </div>
-  </div>
-
-  <div class="emotes" id="emoteBar">
-    <button type="button" class="pill" data-emote="1">👏 BOA!</button>
-    <button type="button" class="pill" data-emote="2">🔥 FOGO!</button>
-    <button type="button" class="pill" data-emote="3">😱 UOU!</button>
-  </div>
-
-  <div class="legend">
-    <b>Celular:</b> use os botões ou deslize no ringue (←/→ esquiva, ↓ defesa, toque para socar).
-    <b>PC:</b> teclado ou controle (Gamepad).
-    <b>2P Local:</b> P1 WASD+F/G | P2 Setas+K/L.
-  </div>
+<div class="corner-tools" id="cornerTools">
+  <button type="button" class="tool-btn" id="btnSound" title="Som (M)" aria-label="Alternar som">
+    <svg viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.2a9.5 9.5 0 0 1 0 13.6"/></svg>
+  </button>
+  <button type="button" class="tool-btn" id="btnPadToggle" title="Controles de toque" aria-label="Controles de toque">
+    <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 12h4M8 10v4"/><circle cx="15.5" cy="11" r="0.8" fill="currentColor"/><circle cx="18" cy="13.2" r="0.8" fill="currentColor"/></svg>
+  </button>
+  <button type="button" class="tool-btn" id="btnPause" title="Pausa (P)" aria-label="Pausar">
+    <svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+  </button>
+  <button type="button" class="tool-btn" id="btnMenu" title="Menu" aria-label="Voltar ao menu">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
 </div>
+
+<main class="shell">
+  <div class="mobile-bar" id="mobileBar">
+    <span class="mobile-brand">Ringue 8-Bit</span>
+  </div>
+  <div class="stage-wrap" id="stageWrap" data-opp="0">
+    <img class="arena-art" id="arenaArt" src="assets/flow/arena_pedrada.webp" alt="">
+    <div class="arena-vignette"></div>
+    <div class="flashbulb b1"></div>
+    <div class="flashbulb b2"></div>
+    <div class="flashbulb b3"></div>
+    <div class="flashbulb b4"></div>
+
+    <canvas id="game" width="320" height="240" aria-label="Ringue 8-Bit"></canvas>
+    <div class="scanlines"></div>
+
+    <!-- In-Fight HUD -->
+    <header class="hud" id="hud">
+      <div class="fighter-hud p1">
+        <div class="fighter-head">
+          <span class="corner-pip p1">P1</span>
+          <span class="fighter-name" id="p1Name">VOCÊ</span>
+        </div>
+        <div class="hp-track">
+          <div class="hp-trail" id="p1Trail" style="width:100%"></div>
+          <div class="hp-fill" id="p1Hp" style="width:100%"></div>
+        </div>
+        <div class="sub-row">
+          <div class="stam-track"><div class="stam-fill" id="p1Stam"></div></div>
+          <div class="stars" id="p1Stars">
+            <span class="star">★</span><span class="star">★</span><span class="star">★</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="clock-box">
+        <div class="clock-round" id="hudRound">R1/3</div>
+        <div class="clock-time" id="hudTime">1:00</div>
+        <div class="clock-score" id="hudScore">00000</div>
+      </div>
+
+      <div class="fighter-hud p2">
+        <div class="fighter-head">
+          <span class="corner-pip p2">RIVAL</span>
+          <span class="fighter-name" id="p2Name">PEDRADA</span>
+        </div>
+        <div class="hp-track">
+          <div class="hp-trail" id="p2Trail" style="width:100%"></div>
+          <div class="hp-fill" id="p2Hp" style="width:100%"></div>
+        </div>
+        <div class="sub-row">
+          <span class="guard-chip" id="p2Guard">GUARDA</span>
+          <div class="kds">
+            <span class="kd-label">KD</span>
+            <span class="kd-pip" id="kd1"></span>
+            <span class="kd-pip" id="kd2"></span>
+            <span class="kd-pip" id="kd3"></span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Combo Counter -->
+    <div class="combo-badge" id="comboBadge">
+      <div class="combo-num" id="comboNum">3×</div>
+      <div class="combo-lbl">COMBO</div>
+    </div>
+
+    <!-- Title Screen Overlay -->
+    <section class="overlay show" id="ovTitle">
+      <div class="title-top">
+        <div class="title-kicker">Noite de Campeonato</div>
+        <h1 class="title-logo">Ringue 8-Bit</h1>
+      </div>
+
+      <div class="title-bottom">
+        <div class="rival-strip" id="rivalStrip">
+          <button type="button" class="rival-card active" data-opp="0">
+            <b>Pedrada</b>
+            <span>4-1-0 · Brawler</span>
+          </button>
+          <button type="button" class="rival-card" data-opp="1">
+            <b>Raio</b>
+            <span>11-0-0 · Velocista</span>
+          </button>
+          <button type="button" class="rival-card" data-opp="2">
+            <b>Martelo</b>
+            <span>24-0-0 · Campeão</span>
+          </button>
+        </div>
+        <div class="cta-row">
+          <button type="button" class="btn-play" id="btnStart">Lutar!</button>
+          <button type="button" class="btn-alt" id="btnMode2P">2P Local</button>
+          <button type="button" class="btn-alt" id="btnModeOnline">Online</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Round Intro Fight Card -->
+    <section class="overlay center" id="ovIntro">
+      <div class="banner-card">
+        <div class="banner-sub" id="introMeta">JOÃO "PEDRADA" · 4-1-0</div>
+        <div class="banner-title" id="introMain">ROUND 1</div>
+        <div class="banner-tip" id="introTip">Esquive no flash dourado e contra-ataque!</div>
+      </div>
+    </section>
+
+    <!-- Knockdown Count -->
+    <section class="overlay center" id="ovCount">
+      <div class="banner-card" id="countCard">
+        <div class="banner-sub" id="countLabel">CONTAGEM</div>
+        <div class="count-num" id="countNum">1</div>
+        <div id="mashWrap" style="display:none">
+          <div class="banner-tip" id="mashTip">Aperte ESPAÇO ou SOCO para levantar!</div>
+          <div class="mash-track"><div class="mash-fill" id="mashFill"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Round End -->
+    <section class="overlay center" id="ovRoundEnd">
+      <div class="banner-card">
+        <div class="banner-sub">Sino</div>
+        <div class="banner-title">Fim do Round</div>
+        <div class="banner-tip">Recuperando o fôlego...</div>
+      </div>
+    </section>
+
+    <!-- Win / Champion / Game Over -->
+    <section class="overlay center" id="ovVerdict">
+      <div class="banner-card" id="verdictCard">
+        <div class="banner-sub" id="verdictSub">NOCAUTE!</div>
+        <div class="banner-title" id="verdictTitle">Vitória</div>
+        <div class="banner-tip" id="verdictScore">00000 PTS</div>
+        <div class="banner-actions">
+          <button type="button" class="btn-play" id="btnVerdictNext" style="min-width:190px;padding:0 22px">Continuar</button>
+          <button type="button" class="btn-alt" id="btnVerdictMenu">Menu</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause -->
+    <section class="overlay center" id="ovPause">
+      <div class="banner-card">
+        <div class="banner-sub">Intervalo</div>
+        <div class="banner-title">Pausado</div>
+        <div class="banner-actions">
+          <button type="button" class="btn-play" id="btnResume" style="min-width:160px;padding:0 22px">Voltar</button>
+          <button type="button" class="btn-alt" id="btnPauseRestart">Reiniciar</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Online / Discord .boxe Drawer -->
+    <div class="online-drawer" id="onlineDrawer">
+      <div class="online-head">
+        <b>Arena Online · Discord .boxe</b>
+        <button type="button" class="btn-alt" id="btnCloseOnline" style="height:28px;padding:0 10px;font-size:13px">Fechar</button>
+      </div>
+      <div class="online-fields">
+        <input type="text" id="inName" placeholder="Seu nome" maxlength="14" value="BOXEADOR">
+        <input type="text" id="inRoom" placeholder="Sala" maxlength="6" value="RING">
+        <input type="text" id="inWs" class="ws-url" placeholder="wss://seu-servidor">
+        <button type="button" class="btn-play" id="btnConnect" style="height:34px;font-size:15px;padding:0 16px;flex:0 0 auto">Conectar</button>
+        <button type="button" class="btn-alt" id="btnCopyInvite" style="height:34px;font-size:13px;padding:0 10px">Copiar link</button>
+      </div>
+      <div class="online-status">
+        <span id="netRole">Desconectado</span>
+        <span id="netRoomInfo"></span>
+      </div>
+      <div class="emote-row" id="emoteBar">
+        <button type="button" class="emote-btn" data-emote="1">👏 Boa!</button>
+        <button type="button" class="emote-btn" data-emote="2">🔥 Fogo!</button>
+        <button type="button" class="emote-btn" data-emote="3">😱 Uou!</button>
+      </div>
+    </div>
+
+    <div class="loading" id="loading">PREPARANDO O RINGUE...</div>
+  </div>
+
+  <div class="mobile-tip">Deslize no ringue para esquivar · toque para socar</div>
+
+  <!-- Touch Cockpit (mobile / portrait / landscape / toggled) -->
+  <div class="touch-dock" id="touchDock">
+    <div class="tpad" id="padLeft">
+      <button type="button" class="tbtn" data-act="1">← Esq<small>A</small></button>
+      <button type="button" class="tbtn def" data-act="3">↓ Def<small>S</small></button>
+      <button type="button" class="tbtn" data-act="2">→ Dir<small>D</small></button>
+    </div>
+    <div class="tpad" id="padRight">
+      <button type="button" class="tbtn pl" data-act="4">Soco E<small>J / Z</small></button>
+      <button type="button" class="tbtn pr" data-act="5">Soco D<small>K / X</small></button>
+      <button type="button" class="tbtn esp" id="btnSpecial" data-act="6">★ Esp<small>Espaço</small></button>
+    </div>
+  </div>
+
+  <!-- Minimal live keycap hints on PC -->
+  <div class="keycap-bar" id="keycapBar">
+    <span class="key-group" data-act="1"><kbd class="key" data-k="1">A</kbd>esq</span>
+    <span class="key-group" data-act="3"><kbd class="key" data-k="3">S</kbd>def</span>
+    <span class="key-group" data-act="2"><kbd class="key" data-k="2">D</kbd>dir</span>
+    <span class="key-group" data-act="4"><kbd class="key" data-k="4">J</kbd>soco E</span>
+    <span class="key-group" data-act="5"><kbd class="key" data-k="5">K</kbd>soco D</span>
+    <span class="key-group" data-act="6"><kbd class="key esp" id="keyEsp" data-k="6">ESPAÇO</kbd>★ especial</span>
+  </div>
+</main>
 
 <script src="app.js"></script>
 </body>

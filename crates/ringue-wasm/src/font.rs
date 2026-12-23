@@ -1,5 +1,5 @@
-pub const W: usize = 256;
-pub const H: usize = 192;
+pub const W: usize = 320;
+pub const H: usize = 240;
 
 pub fn glyph(ch: char) -> [u8; 5] {
     match ch.to_ascii_uppercase() {
@@ -48,6 +48,8 @@ pub fn glyph(ch: char) -> [u8; 5] {
         '*' => [0x4, 0xE, 0xF, 0x6, 0x9],
         '+' => [0x0, 0x4, 0xE, 0x4, 0x0],
         '"' => [0xA, 0xA, 0x0, 0x0, 0x0],
+        '<' => [0x2, 0x4, 0x8, 0x4, 0x2],
+        '>' => [0x8, 0x4, 0x2, 0x4, 0x8],
         _ => [0, 0, 0, 0, 0],
     }
 }

@@ -22,33 +22,132 @@
   const SFX_WIN = 1 << 11;
   const SFX_LOSE = 1 << 12;
 
+  const STATE_TITLE = 0;
+  const STATE_INTRO = 1;
+  const STATE_FIGHT = 2;
+  const STATE_OPP_DOWN = 3;
+  const STATE_PLAYER_DOWN = 4;
+  const STATE_ROUND_END = 5;
+  const STATE_WIN = 6;
+  const STATE_CHAMPION = 7;
+  const STATE_GAME_OVER = 8;
+
+  const RIVAL_META = [
+    { name: 'PEDRADA', full: 'JOÃO "PEDRADA"', record: '4-1-0', tip: 'Esquive no flash dourado e contra-ataque!' },
+    { name: 'RAIO', full: 'BRUNA "RAIO"', record: '11-0-0', tip: 'Ela manda duplos! Esquive os dois e puna.' },
+    { name: 'MARTELO', full: 'TITÃ "MARTELO"', record: '24-0-0', tip: 'Guarda alta! Use contra-ataques e gancho ★.' },
+  ];
+
+  // --- DOM refs ---
+  const stageWrap = document.getElementById('stageWrap');
+  const outerBg = document.getElementById('outerBg');
+  const arenaArt = document.getElementById('arenaArt');
   const canvas = document.getElementById('game');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: true });
   ctx.imageSmoothingEnabled = false;
 
   const loadingEl = document.getElementById('loading');
+  const hudEl = document.getElementById('hud');
+  const p1Name = document.getElementById('p1Name');
+  const p2Name = document.getElementById('p2Name');
+  const p1Hp = document.getElementById('p1Hp');
+  const p1Trail = document.getElementById('p1Trail');
+  const p1Stam = document.getElementById('p1Stam');
+  const p2Hp = document.getElementById('p2Hp');
+  const p2Trail = document.getElementById('p2Trail');
+  const p2Guard = document.getElementById('p2Guard');
+  const starEls = Array.from(document.querySelectorAll('#p1Stars .star'));
+  const kdEls = [document.getElementById('kd1'), document.getElementById('kd2'), document.getElementById('kd3')];
+  const hudRound = document.getElementById('hudRound');
+  const hudTime = document.getElementById('hudTime');
+  const hudScore = document.getElementById('hudScore');
+  const comboBadge = document.getElementById('comboBadge');
+  const comboNum = document.getElementById('comboNum');
+
+  const ovTitle = document.getElementById('ovTitle');
+  const ovIntro = document.getElementById('ovIntro');
+  const introMeta = document.getElementById('introMeta');
+  const introMain = document.getElementById('introMain');
+  const introTip = document.getElementById('introTip');
+  const ovCount = document.getElementById('ovCount');
+  const countCard = document.getElementById('countCard');
+  const countLabel = document.getElementById('countLabel');
+  const countNum = document.getElementById('countNum');
+  const mashWrap = document.getElementById('mashWrap');
+  const mashTip = document.getElementById('mashTip');
+  const mashFill = document.getElementById('mashFill');
+  const ovRoundEnd = document.getElementById('ovRoundEnd');
+  const ovVerdict = document.getElementById('ovVerdict');
+  const verdictCard = document.getElementById('verdictCard');
+  const verdictSub = document.getElementById('verdictSub');
+  const verdictTitle = document.getElementById('verdictTitle');
+  const verdictScore = document.getElementById('verdictScore');
+  const btnVerdictNext = document.getElementById('btnVerdictNext');
+  const btnVerdictMenu = document.getElementById('btnVerdictMenu');
+  const ovPause = document.getElementById('ovPause');
+
   const btnSound = document.getElementById('btnSound');
+  const cornerTools = document.getElementById('cornerTools');
+  const mobileBar = document.getElementById('mobileBar');
+  const rivalCards = Array.from(document.querySelectorAll('.rival-card'));
+
+  const SVG_SOUND_ON = '<svg viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.2a9.5 9.5 0 0 1 0 13.6"/></svg>';
+  const SVG_SOUND_OFF = '<svg viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>';
+
+  function placeCornerTools() {
+    if (!cornerTools || !mobileBar) return;
+    if (window.matchMedia('(max-width: 680px)').matches) {
+      if (cornerTools.parentElement !== mobileBar) mobileBar.appendChild(cornerTools);
+    } else if (cornerTools.parentElement !== document.body) {
+      document.body.insertBefore(cornerTools, document.body.firstChild.nextSibling);
+    }
+  }
+  placeCornerTools();
+  window.addEventListener('resize', placeCornerTools);
+  const btnPadToggle = document.getElementById('btnPadToggle');
   const btnPause = document.getElementById('btnPause');
-  const btnRestart = document.getElementById('btnRestart');
+  const btnMenu = document.getElementById('btnMenu');
+  const btnStart = document.getElementById('btnStart');
+  const btnMode2P = document.getElementById('btnMode2P');
+  const btnModeOnline = document.getElementById('btnModeOnline');
+  const btnResume = document.getElementById('btnResume');
+  const btnPauseRestart = document.getElementById('btnPauseRestart');
+  const touchDock = document.getElementById('touchDock');
   const btnSpecial = document.getElementById('btnSpecial');
-  const onlinePanel = document.getElementById('onlinePanel');
+  const keyEsp = document.getElementById('keyEsp');
+
+  const onlineDrawer = document.getElementById('onlineDrawer');
+  const btnCloseOnline = document.getElementById('btnCloseOnline');
   const emoteBar = document.getElementById('emoteBar');
   const btnConnect = document.getElementById('btnConnect');
+  const btnCopyInvite = document.getElementById('btnCopyInvite');
   const inName = document.getElementById('inName');
   const inRoom = document.getElementById('inRoom');
   const inWs = document.getElementById('inWs');
   const netRole = document.getElementById('netRole');
   const netRoomInfo = document.getElementById('netRoomInfo');
-  const flowBg = document.getElementById('flowBg');
 
-  // --- Audio: ElevenLabs MP3 auto-hook + procedural 8-bit fallback ---
+  // --- Arena backdrop sync ---
+  let flowBgLoaded = false;
+  function setupArenaArt() {
+    outerBg.style.backgroundImage = `url("assets/flow/arena_pedrada.webp")`;
+    arenaArt.addEventListener('load', () => { flowBgLoaded = true; });
+    arenaArt.addEventListener('error', () => {
+      flowBgLoaded = false;
+      arenaArt.style.display = 'none';
+    });
+    if (arenaArt.complete && arenaArt.naturalWidth > 0) flowBgLoaded = true;
+  }
+
+  // --- Audio: ElevenLabs MP3 hook + Punchy Web Audio arcade synth ---
   let audioCtx = null;
+  let noiseBuf = null;
   let soundOn = true;
+  let comboPitchStep = 0;
   const mp3Clips = {};
   const OPTIONAL_CLIPS = ['bell', 'punch_heavy', 'crowd_cheer', 'round_1', 'fight', 'counter', 'knockout', 'champion'];
 
   function preloadOptionalAudio() {
-    // Only probes audio files when enabled via assets/config.json (keeps console zero-404!)
     OPTIONAL_CLIPS.forEach((id) => {
       const a = new Audio(`assets/audio/${id}.mp3`);
       a.preload = 'none';
@@ -76,12 +175,21 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       audioCtx = new AC();
+      const len = Math.floor(audioCtx.sampleRate * 0.6);
+      noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      let b0 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.92 * b0 + w * 0.25;
+        d[i] = w * 0.5 + b0 * 0.5;
+      }
     }
     if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     return audioCtx;
   }
 
-  function tone(f0, f1, dur, type = 'square', vol = 0.08, delay = 0) {
+  function tone(f0, f1, dur, type = 'triangle', vol = 0.1, delay = 0) {
     const ac = ensureAudio();
     if (!ac) return;
     const t = ac.currentTime + delay;
@@ -89,9 +197,9 @@
     const g = ac.createGain();
     o.type = type;
     o.frequency.setValueAtTime(f0, t);
-    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(24, f1), t + dur);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.008);
+    g.gain.linearRampToValueAtTime(vol, t + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g);
     g.connect(ac.destination);
@@ -99,79 +207,98 @@
     o.stop(t + dur + 0.02);
   }
 
-  function noise(dur, vol = 0.09, freq = 900, delay = 0) {
+  function slap(dur, vol, freq, q = 1.1, delay = 0) {
     const ac = ensureAudio();
-    if (!ac) return;
+    if (!ac || !noiseBuf) return;
     const t = ac.currentTime + delay;
-    const len = Math.floor(ac.sampleRate * dur);
-    const buf = ac.createBuffer(1, len, ac.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     const src = ac.createBufferSource();
-    src.buffer = buf;
+    src.buffer = noiseBuf;
     const f = ac.createBiquadFilter();
     f.type = 'bandpass';
     f.frequency.setValueAtTime(freq, t);
+    f.Q.value = q;
     const g = ac.createGain();
-    g.gain.setValueAtTime(vol, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.005);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f);
     f.connect(g);
     g.connect(ac.destination);
     src.start(t);
+    src.stop(t + dur + 0.02);
   }
 
   function playSfxMask(mask) {
     if (!soundOn || !mask) return;
     if (mask & SFX_BELL) {
       if (!playClip('bell')) {
-        tone(1180, 1140, 0.34, 'triangle', 0.10, 0);
-        tone(2360, 2290, 0.20, 'sine', 0.05, 0);
+        tone(1046, 1020, 0.55, 'triangle', 0.11, 0);
+        tone(2092, 2060, 0.36, 'sine', 0.06, 0);
+        tone(3136, 3080, 0.18, 'sine', 0.03, 0);
       }
     }
-    if (mask & SFX_WHOOSH) { noise(0.08, 0.05, 1300); tone(280, 120, 0.07, 'triangle', 0.04); }
-    if (mask & SFX_HIT) { if (!playClip('punch_heavy')) { tone(220, 70, 0.11, 'square', 0.09); noise(0.09, 0.10, 950); } }
-    if (mask & SFX_COUNTER) { tone(520, 1040, 0.10, 'square', 0.09); tone(780, 1560, 0.14, 'triangle', 0.09, 0.05); noise(0.16, 0.14, 1400); }
-    if (mask & SFX_BLOCK) { tone(140, 68, 0.08, 'triangle', 0.10); noise(0.06, 0.08, 420); }
-    if (mask & SFX_TELEGRAPH) { tone(880, 1240, 0.09, 'triangle', 0.07); }
-    if (mask & SFX_HURT) { tone(150, 52, 0.22, 'sawtooth', 0.12); noise(0.16, 0.14, 520); }
-    if (mask & SFX_DODGE) { tone(340, 520, 0.08, 'triangle', 0.05); }
-    if (mask & SFX_STAR) {
-      [523, 659, 784, 1047].forEach((n, i) => tone(n, n, 0.09, 'square', 0.06, i * 0.06));
+    if (mask & SFX_WHOOSH) {
+      slap(0.07, 0.09, 1450, 0.8);
+      tone(280, 95, 0.06, 'sine', 0.045);
     }
-    if (mask & SFX_COUNT) { tone(420, 400, 0.12, 'square', 0.07); }
-    if (mask & SFX_CROWD) { if (!playClip('crowd_cheer')) { noise(0.55, 0.06, 1200); } }
+    if (mask & SFX_HIT) {
+      if (!playClip('punch_heavy')) {
+        const pitch = 1 + Math.min(comboPitchStep, 6) * 0.06;
+        // Meatier leather thump + bass punch!
+        tone(145 * pitch, 42, 0.13, 'triangle', 0.19);
+        tone(260 * pitch, 90, 0.07, 'square', 0.06);
+        slap(0.09, 0.22, 920 * pitch, 0.9);
+      }
+    }
+    if (mask & SFX_COUNTER) {
+      tone(160, 36, 0.18, 'triangle', 0.22);
+      tone(520, 1080, 0.09, 'square', 0.07);
+      tone(780, 1560, 0.16, 'triangle', 0.09, 0.04);
+      slap(0.16, 0.25, 1300, 0.85);
+    }
+    if (mask & SFX_BLOCK) {
+      tone(110, 48, 0.08, 'triangle', 0.14);
+      slap(0.06, 0.14, 380, 1.4);
+    }
+    if (mask & SFX_TELEGRAPH) {
+      tone(660, 1040, 0.085, 'triangle', 0.08);
+      tone(1320, 1560, 0.06, 'sine', 0.04, 0.02);
+    }
+    if (mask & SFX_HURT) {
+      tone(135, 38, 0.22, 'sawtooth', 0.14);
+      slap(0.16, 0.24, 460, 0.9);
+    }
+    if (mask & SFX_DODGE) {
+      slap(0.08, 0.06, 1800, 1.6);
+      tone(300, 520, 0.06, 'sine', 0.05);
+    }
+    if (mask & SFX_STAR) {
+      [523, 659, 784, 1047].forEach((n, i) => tone(n, n * 1.02, 0.11, 'triangle', 0.09, i * 0.045));
+    }
+    if (mask & SFX_COUNT) {
+      tone(392, 360, 0.14, 'triangle', 0.10);
+      slap(0.04, 0.06, 600, 1.2);
+    }
+    if (mask & SFX_CROWD) {
+      if (!playClip('crowd_cheer')) {
+        slap(0.55, 0.10, 1050, 0.55);
+      }
+    }
     if (mask & SFX_WIN) {
       if (!playClip('knockout')) {
-        [523, 659, 784, 1047].forEach((n, i) => tone(n, n, 0.14, 'square', 0.07, i * 0.11));
+        [523, 659, 784, 1047].forEach((n, i) => tone(n, n, 0.18, 'triangle', 0.09, i * 0.09));
       }
     }
     if (mask & SFX_LOSE) {
-      [392, 349, 311, 262].forEach((n, i) => tone(n, n * 0.95, 0.20, 'sawtooth', 0.07, i * 0.16));
+      [392, 349, 311, 233].forEach((n, i) => tone(n, n * 0.92, 0.22, 'sawtooth', 0.07, i * 0.14));
     }
   }
 
   function vibrate(level) {
     if (!level || !navigator.vibrate) return;
     try {
-      navigator.vibrate(level === 3 ? [40, 20, 60] : level === 2 ? 32 : 14);
+      navigator.vibrate(level === 3 ? [36, 18, 52] : level === 2 ? 26 : 12);
     } catch {}
-  }
-
-  // Optional Google Flow arena art check (atmospheric stadium backdrop around the ring!)
-  function tryLoadFlowBg() {
-    const img = new Image();
-    img.onload = () => {
-      const bd = document.getElementById('flowBackdrop');
-      if (bd) {
-        bd.style.backgroundImage = `url("${img.src}")`;
-        bd.classList.add('loaded');
-      }
-      flowBg.src = img.src;
-      flowBg.style.display = 'block';
-    };
-    img.onerror = () => {};
-    img.src = 'assets/flow/arena_pedrada.webp';
   }
 
   // --- WASM + Network State ---
@@ -179,13 +306,42 @@
   let fbView = null;
   let imgData = null;
   let mode = 0;
+  let selectedOpp = 0;
   let ws = null;
   let myRole = '';
+  let lastState = -1;
   let lastStars = -1;
+  let lastSec = -1;
+  let lastScore = -1;
+  let lastCombo = -1;
+  let lastCount = -1;
+  let trailP1 = 100;
+  let trailP2 = 100;
+
+  // Discord .boxe deep-link params
+  const qs = new URLSearchParams(location.search);
+  const urlRoom = (qs.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const urlName = (qs.get('name') || '').slice(0, 14);
+  const urlRole = (qs.get('role') || '').toLowerCase();
+  const urlVs = (qs.get('vs') || '').slice(0, 14);
+  const urlWs = (qs.get('ws') || '').trim();
+  const autoOnline = qs.get('mode') === 'online' || !!urlRoom;
+
+  function setOverlay(el, show) {
+    el.classList.toggle('show', !!show);
+  }
+
+  function highlightAct(act, on) {
+    const k = document.querySelector(`[data-k="${act}"]`);
+    if (k) k.classList.toggle('lit', on);
+    const b = document.querySelector(`.tbtn[data-act="${act}"]`);
+    if (b) b.classList.toggle('pressed', on);
+  }
 
   function sendInput(playerIdx, act, down) {
     ensureAudio();
     if (!wasm) return;
+    if (playerIdx === 0) highlightAct(act, down);
     if (mode === 2 && ws && ws.readyState === WebSocket.OPEN) {
       if (myRole === 'p1' || myRole === 'p2') {
         ws.send(JSON.stringify({ t: 'input', a: act, d: down ? 1 : 0 }));
@@ -195,15 +351,6 @@
     wasm.game_input(playerIdx, act, down ? 1 : 0);
   }
 
-  // --- Read Discord .boxe deep-link params ---
-  const qs = new URLSearchParams(location.search);
-  const urlRoom = (qs.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-  const urlName = (qs.get('name') || '').slice(0, 14);
-  const urlRole = (qs.get('role') || '').toLowerCase();
-  const urlVs = (qs.get('vs') || '').slice(0, 14);
-  const urlWs = (qs.get('ws') || '').trim();
-  const autoOnline = qs.get('mode') === 'online' || !!urlRoom;
-
   function connectOnline() {
     const url = (inWs.value || '').trim() || `ws://${location.hostname || 'localhost'}:8080`;
     if (ws) { try { ws.close(); } catch {} ws = null; }
@@ -212,7 +359,7 @@
       ws = new WebSocket(url);
       ws.binaryType = 'arraybuffer';
     } catch {
-      netRole.textContent = 'URL WebSocket invalida.';
+      netRole.textContent = 'URL WebSocket inválida.';
       return;
     }
 
@@ -232,19 +379,21 @@
           if (msg.t === 'role') {
             myRole = msg.role;
             const label = myRole === 'p1'
-              ? 'Voce: P1 (Canto Azul)'
+              ? 'Você: P1 (Canto Azul)'
               : myRole === 'p2'
-                ? 'Voce: P2 (Canto Vermelho)'
+                ? 'Você: P2 (Canto Vermelho)'
                 : myRole === 'spec'
-                  ? 'Voce: Plateia (so assistindo & torcendo!)'
-                  : 'Voce: Fila Rei do Ringue (torcida)';
+                  ? 'Plateia (torcendo!)'
+                  : 'Na fila Rei do Ringue';
             netRole.textContent = urlVs && (myRole === 'p1' || myRole === 'p2')
-              ? `${label} | Duelo vs ${urlVs}`
+              ? `${label} · vs ${urlVs}`
               : label;
           } else if (msg.t === 'room') {
-            netRoomInfo.textContent = `Sala ${msg.code} | ${msg.p1 || '...'} vs ${msg.p2 || '...'} | Fila: ${msg.queue} | Total: ${msg.total}`;
+            p1Name.textContent = (msg.p1 || 'P1').toUpperCase().slice(0, 10);
+            p2Name.textContent = (msg.p2 || 'P2').toUpperCase().slice(0, 10);
+            netRoomInfo.textContent = `Sala ${msg.code} · ${msg.p1 || '...'} vs ${msg.p2 || '...'} · Fila: ${msg.queue}`;
           } else if (msg.t === 'match_end') {
-            netRole.textContent = `Fim! ${msg.winner} venceu ${msg.loser} (${msg.reason})!`;
+            netRole.textContent = `${msg.winner} venceu ${msg.loser} (${msg.reason})!`;
           } else if (msg.t === 'emote' && wasm) {
             wasm.game_emote(msg.e || 1);
           }
@@ -264,31 +413,187 @@
 
     ws.addEventListener('close', () => {
       myRole = '';
-      netRole.textContent = 'Desconectado (inicie ringue-server ou informe WSS)';
+      netRole.textContent = 'Desconectado';
     });
 
     ws.addEventListener('error', () => {
-      netRole.textContent = 'Nao foi possivel conectar ao servidor multiplayer.';
+      netRole.textContent = 'Falha ao conectar no servidor.';
     });
   }
 
-  // Optional ElevenLabs / Google Flow assets enabled by web/assets/config.json
+  function syncHud() {
+    if (!wasm) return;
+    const st = wasm.game_state();
+    const paused = wasm.game_paused() !== 0;
+    const oppIdx = wasm.game_opp_index();
+    const meta = RIVAL_META[oppIdx] || RIVAL_META[0];
+    stageWrap.setAttribute('data-opp', String(oppIdx));
+
+    // Toggle HUD visibility
+    const showHud = st !== STATE_TITLE;
+    hudEl.classList.toggle('visible', showHud);
+    rivalCards.forEach((c) => c.classList.toggle('active', Number(c.getAttribute('data-opp')) === oppIdx));
+
+    // Name labels
+    if (mode === 1) {
+      p1Name.textContent = 'P1';
+      p2Name.textContent = 'P2';
+    } else if (mode === 0) {
+      p1Name.textContent = 'VOCÊ';
+      p2Name.textContent = meta.name;
+    }
+
+    // Bars + delayed damage trails
+    const h1 = Math.max(0, Math.min(100, (wasm.game_p1_hp() / Math.max(1, wasm.game_p1_max_hp())) * 100));
+    const h2 = Math.max(0, Math.min(100, (wasm.game_p2_hp() / Math.max(1, wasm.game_p2_max_hp())) * 100));
+    p1Hp.style.width = `${h1}%`;
+    p2Hp.style.width = `${h2}%`;
+    p1Hp.classList.toggle('warn', h1 <= 45 && h1 > 22);
+    p1Hp.classList.toggle('crit', h1 <= 22);
+
+    if (h1 > trailP1) trailP1 = h1;
+    else trailP1 += (h1 - trailP1) * 0.08;
+    if (h2 > trailP2) trailP2 = h2;
+    else trailP2 += (h2 - trailP2) * 0.08;
+    p1Trail.style.width = `${Math.max(h1, trailP1)}%`;
+    p2Trail.style.width = `${Math.max(h2, trailP2)}%`;
+
+    const stam = Math.max(0, Math.min(100, wasm.game_p1_stamina()));
+    p1Stam.style.width = `${stam}%`;
+    p1Stam.classList.toggle('exhausted', wasm.game_p1_exhaust() !== 0);
+
+    p2Guard.classList.toggle('on', mode === 0 && wasm.game_p2_guarding() !== 0);
+
+    const kds = wasm.game_p2_kds();
+    kdEls.forEach((el, i) => el.classList.toggle('on', i < kds));
+
+    const stars = wasm.game_stars();
+    if (stars !== lastStars) {
+      lastStars = stars;
+      starEls.forEach((el, i) => el.classList.toggle('on', i < stars));
+      btnSpecial.classList.toggle('ready', stars > 0);
+      keyEsp.classList.toggle('ready', stars > 0);
+      btnSpecial.innerHTML = stars > 0
+        ? `★ Esp (${stars})<small>Espaço</small>`
+        : `★ Esp<small>Espaço</small>`;
+    }
+
+    const r = wasm.game_round();
+    const mr = wasm.game_max_rounds();
+    hudRound.textContent = `R${r}/${mr}`;
+
+    const sec = Math.max(0, Math.ceil(wasm.game_round_time()));
+    if (sec !== lastSec) {
+      lastSec = sec;
+      const m = Math.floor(sec / 60);
+      const s = String(sec % 60).padStart(2, '0');
+      hudTime.textContent = `${m}:${s}`;
+      hudTime.classList.toggle('low', sec <= 10);
+    }
+
+    const score = wasm.game_score();
+    if (score !== lastScore) {
+      lastScore = score;
+      hudScore.textContent = String(Math.min(99999, score)).padStart(5, '0');
+    }
+
+    const combo = wasm.game_combo();
+    comboPitchStep = combo;
+    if (combo !== lastCombo) {
+      lastCombo = combo;
+      if (combo >= 2 && st === STATE_FIGHT) {
+        comboNum.textContent = `${combo}×`;
+        comboBadge.classList.add('show');
+      } else {
+        comboBadge.classList.remove('show');
+      }
+    }
+
+    // Overlays
+    setOverlay(ovTitle, st === STATE_TITLE);
+    setOverlay(ovIntro, st === STATE_INTRO);
+    setOverlay(ovCount, st === STATE_OPP_DOWN || st === STATE_PLAYER_DOWN);
+    setOverlay(ovRoundEnd, st === STATE_ROUND_END);
+    setOverlay(ovVerdict, st === STATE_WIN || st === STATE_CHAMPION || st === STATE_GAME_OVER);
+    setOverlay(ovPause, paused);
+
+    if (st === STATE_INTRO) {
+      introMeta.textContent = mode === 1 ? 'DUELO LOCAL · P1 VS P2' : mode === 2 ? 'DUELO ONLINE' : `${meta.full} · ${meta.record}`;
+      introMain.textContent = wasm.game_state_timer() > 0.55 ? `ROUND ${r}` : 'LUTE!';
+      introMain.style.color = wasm.game_state_timer() > 0.55 ? '#f5b82e' : '#42e388';
+      introTip.textContent = mode === 0 ? meta.tip : 'Leia a guarda do rival e contra-ataque!';
+    }
+
+    if (st === STATE_OPP_DOWN || st === STATE_PLAYER_DOWN) {
+      const rc = wasm.game_ref_count();
+      const isP1Down = st === STATE_PLAYER_DOWN;
+      countCard.classList.toggle('red', isP1Down);
+      countCard.classList.toggle('green', !isP1Down);
+      countLabel.textContent = isP1Down ? 'VOCÊ CAIU!' : `${meta.name} NO CHÃO!`;
+      countNum.textContent = rc === 0 ? '!' : String(Math.min(10, rc));
+      countNum.classList.toggle('danger', isP1Down);
+      mashWrap.style.display = isP1Down ? 'block' : 'none';
+      if (isP1Down) {
+        if (wasm.game_p1_round_kds() >= 3) {
+          mashTip.textContent = '3 QUEDAS — NOCAUTE TÉCNICO!';
+          mashFill.style.width = '0%';
+        } else {
+          mashTip.textContent = 'Aperte ESPAÇO ou SOCO para levantar!';
+          mashFill.style.width = `${Math.min(100, wasm.game_mash())}%`;
+        }
+      }
+      if (rc !== lastCount) {
+        lastCount = rc;
+      }
+    }
+
+    if (st !== lastState) {
+      lastState = st;
+      if (st === STATE_WIN) {
+        verdictCard.className = 'banner-card green';
+        verdictSub.textContent = 'Nocaute!';
+        verdictTitle.textContent = 'Vitória';
+        verdictScore.textContent = `${String(score).padStart(5, '0')} PTS`;
+        btnVerdictNext.textContent = mode === 0 && oppIdx + 1 < RIVAL_META.length ? 'Próximo Rival' : 'Revanche';
+      } else if (st === STATE_CHAMPION) {
+        verdictCard.className = 'banner-card';
+        verdictSub.textContent = 'Cinturão de Ouro';
+        verdictTitle.textContent = 'Campeão!';
+        verdictScore.textContent = `${String(score).padStart(5, '0')} PTS`;
+        btnVerdictNext.textContent = 'Jogar de novo';
+      } else if (st === STATE_GAME_OVER) {
+        verdictCard.className = 'banner-card red';
+        verdictSub.textContent = 'Fim de Luta';
+        verdictTitle.textContent = 'Derrota';
+        verdictScore.textContent = `${String(score).padStart(5, '0')} PTS`;
+        btnVerdictNext.textContent = 'Revanche';
+      }
+      if (st === STATE_FIGHT) {
+        trailP1 = h1;
+        trailP2 = h2;
+      }
+    }
+  }
+
   async function loadOptionalConfig() {
     try {
       const r = await fetch('assets/config.json', { cache: 'no-store' });
       if (!r.ok) return;
       const cfg = await r.json();
       if (cfg.elevenlabsAudio) preloadOptionalAudio();
-      if (cfg.flowBg) tryLoadFlowBg();
+      if (cfg.flowBg === false) {
+        arenaArt.style.display = 'none';
+        flowBgLoaded = false;
+      }
     } catch {}
   }
 
-  // --- Boot WASM ---
   async function boot() {
+    setupArenaArt();
     inWs.value = urlWs || (location.protocol === 'https:' ? 'wss://SEU-SERVIDOR-RINGUE' : 'ws://localhost:8080');
     if (urlName) inName.value = urlName;
     if (urlRoom) inRoom.value = urlRoom;
-    loadOptionalConfig();
+    await loadOptionalConfig();
 
     const resp = await fetch('ringue_wasm.wasm');
     const bytes = await resp.arrayBuffer();
@@ -303,17 +608,14 @@
     loadingEl.style.display = 'none';
 
     if (autoOnline) {
-      document.querySelectorAll('[data-mode]').forEach((b) => {
-        b.classList.toggle('active', b.getAttribute('data-mode') === '2');
-      });
       mode = 2;
-      onlinePanel.classList.add('open');
-      emoteBar.classList.add('open');
       wasm.game_set_mode(2, 0);
+      onlineDrawer.classList.add('open');
+      emoteBar.classList.add('open');
       if (urlWs || location.protocol === 'http:') {
         connectOnline();
       } else {
-        netRole.textContent = `Sala ${urlRoom || 'RING'} pronta! Informe o servidor WSS acima e clique em Conectar.`;
+        netRole.textContent = `Sala ${urlRoom || 'RING'} pronta · informe o WSS e conecte.`;
       }
     }
 
@@ -328,51 +630,136 @@
         playSfxMask(sfxMask);
         vibrate(wasm.game_haptic());
       } else {
-        // Keep ambient crowd animations lively even between server packets
-        wasm.game_tick(0.0);
+        // Silky 60–120fps visual animation ticks between server packets!
+        if (wasm.game_tick_fx) wasm.game_tick_fx(dt);
       }
 
-      const stars = wasm.game_stars();
-      if (stars !== lastStars) {
-        lastStars = stars;
-        btnSpecial.classList.toggle('ready', stars > 0);
-        btnSpecial.innerHTML = stars > 0 ? `★ ESP (${stars})<span>ESPAÇO</span>` : `★ ESP<span>ESPAÇO</span>`;
+      if (wasm.game_render_transparent) {
+        wasm.game_render_transparent(flowBgLoaded ? 1 : 0);
+      } else {
+        wasm.game_render();
       }
-
-      wasm.game_render();
       const ptr = wasm.fb_ptr();
       fbView = new Uint8ClampedArray(wasm.memory.buffer, ptr, w * h * 4);
       imgData.data.set(fbView);
       ctx.putImageData(imgData, 0, 0);
+
+      syncHud();
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   }
 
-  // --- Mode switching ---
-  document.querySelectorAll('[data-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('[data-mode]').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      mode = Number(btn.getAttribute('data-mode'));
-      onlinePanel.classList.toggle('open', mode === 2);
-      emoteBar.classList.toggle('open', mode === 2);
-      if (wasm) wasm.game_set_mode(mode, 0);
+  // --- Title & Navigation UI ---
+  document.querySelectorAll('.rival-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      ensureAudio();
+      document.querySelectorAll('.rival-card').forEach((c) => c.classList.remove('active'));
+      card.classList.add('active');
+      selectedOpp = Number(card.getAttribute('data-opp'));
+      stageWrap.setAttribute('data-opp', String(selectedOpp));
+      if (wasm && wasm.game_select_opp) wasm.game_select_opp(selectedOpp);
     });
   });
 
+  btnStart.addEventListener('click', () => {
+    ensureAudio();
+    mode = 0;
+    onlineDrawer.classList.remove('open');
+    emoteBar.classList.remove('open');
+    if (wasm) {
+      wasm.game_set_mode(0, selectedOpp);
+      if (wasm.game_start_opp) wasm.game_start_opp(selectedOpp);
+      else wasm.game_start();
+    }
+  });
+
+  btnMode2P.addEventListener('click', () => {
+    ensureAudio();
+    mode = 1;
+    onlineDrawer.classList.remove('open');
+    emoteBar.classList.remove('open');
+    if (wasm) {
+      wasm.game_set_mode(1, 0);
+      wasm.game_start();
+    }
+  });
+
+  btnModeOnline.addEventListener('click', () => {
+    ensureAudio();
+    mode = 2;
+    onlineDrawer.classList.add('open');
+    emoteBar.classList.add('open');
+    if (wasm) wasm.game_set_mode(2, 0);
+  });
+
+  btnCloseOnline.addEventListener('click', () => {
+    onlineDrawer.classList.remove('open');
+    if (wasm && wasm.game_state() === STATE_TITLE && (!ws || ws.readyState !== WebSocket.OPEN)) {
+      mode = 0;
+      wasm.game_set_mode(0, selectedOpp);
+    }
+  });
+
   btnConnect.addEventListener('click', connectOnline);
+
+  btnCopyInvite.addEventListener('click', async () => {
+    const code = (inRoom.value || 'RING').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'RING';
+    const base = `${location.origin}${location.pathname}`;
+    const u = new URL(base);
+    u.searchParams.set('mode', 'online');
+    u.searchParams.set('room', code);
+    const wsv = (inWs.value || '').trim();
+    if (wsv && !wsv.includes('SEU-SERVIDOR')) u.searchParams.set('ws', wsv);
+    try {
+      await navigator.clipboard.writeText(u.toString());
+      btnCopyInvite.textContent = 'Copiado!';
+      setTimeout(() => { btnCopyInvite.textContent = 'Copiar link'; }, 1400);
+    } catch {
+      btnCopyInvite.textContent = code;
+    }
+  });
+
   btnSound.addEventListener('click', () => {
     soundOn = !soundOn;
-    btnSound.textContent = soundOn ? 'Som: ON' : 'Som: OFF';
-    btnSound.classList.toggle('active', soundOn);
+    btnSound.innerHTML = soundOn ? SVG_SOUND_ON : SVG_SOUND_OFF;
+    btnSound.classList.toggle('off', !soundOn);
     if (soundOn) ensureAudio();
   });
+
+  btnPadToggle.addEventListener('click', () => {
+    const open = touchDock.classList.toggle('show');
+    btnPadToggle.classList.toggle('active', open);
+  });
+
   btnPause.addEventListener('click', () => {
     if (wasm) wasm.game_pause_toggle();
   });
-  btnRestart.addEventListener('click', () => {
-    if (wasm) wasm.game_start();
+
+  btnResume.addEventListener('click', () => {
+    if (wasm) wasm.game_pause_toggle();
+  });
+
+  btnPauseRestart.addEventListener('click', () => {
+    if (wasm) {
+      if (wasm.game_start_opp) wasm.game_start_opp(selectedOpp);
+      else wasm.game_start();
+    }
+  });
+
+  function goMenu() {
+    if (wasm) wasm.game_set_mode(mode === 2 ? 0 : mode, selectedOpp);
+    if (mode === 2) {
+      onlineDrawer.classList.remove('open');
+      mode = 0;
+    }
+  }
+  btnMenu.addEventListener('click', goMenu);
+  btnVerdictMenu.addEventListener('click', goMenu);
+
+  btnVerdictNext.addEventListener('click', () => {
+    ensureAudio();
+    sendInput(0, ACT_SPECIAL, true);
   });
 
   document.querySelectorAll('[data-emote]').forEach((btn) => {
@@ -400,7 +787,11 @@
 
   window.addEventListener('keydown', (e) => {
     if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
-    if (e.code === 'KeyP') { if (wasm) wasm.game_pause_toggle(); return; }
+    if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (onlineDrawer.classList.contains('open')) { onlineDrawer.classList.remove('open'); return; }
+      if (wasm) wasm.game_pause_toggle();
+      return;
+    }
     if (e.code === 'KeyM') { btnSound.click(); return; }
 
     if (mode === 1) {
@@ -416,8 +807,6 @@
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat && act !== ACT_BLOCK) return;
     sendInput(0, act, true);
-    const el = document.querySelector(`[data-act="${act}"]`);
-    if (el) el.classList.add('pressed');
   });
 
   window.addEventListener('keyup', (e) => {
@@ -429,61 +818,77 @@
     const act = soloMap[e.code];
     if (!act) return;
     if (act === ACT_BLOCK) sendInput(0, ACT_BLOCK, false);
-    const el = document.querySelector(`[data-act="${act}"]`);
-    if (el) el.classList.remove('pressed');
+    else highlightAct(act, false);
   });
 
-  // --- On-screen touch buttons ---
-  document.querySelectorAll('[data-act]').forEach((btn) => {
+  // --- Clickable keycaps & tactile touch buttons ---
+  document.querySelectorAll('.tbtn[data-act], .key-group[data-act]').forEach((btn) => {
     const act = Number(btn.getAttribute('data-act'));
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      btn.classList.add('pressed');
+      try { btn.setPointerCapture(e.pointerId); } catch {}
       sendInput(0, act, true);
     });
     const up = () => {
-      btn.classList.remove('pressed');
       if (act === ACT_BLOCK) sendInput(0, ACT_BLOCK, false);
+      else highlightAct(act, false);
     };
     btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointerleave', up);
     btn.addEventListener('pointercancel', up);
   });
 
-  // --- Direct canvas touch gestures (swipe dodge / tap punch) ---
-  let touchStart = null;
+  // --- Instant ring swipe gestures (fires on pointermove, zero lift delay!) ---
+  let drag = null;
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     ensureAudio();
     if (!wasm) return;
     const st = wasm.game_state();
-    if (st === 0 || st === 6 || st === 7 || st === 8 || st === 4) {
+    if (st === STATE_PLAYER_DOWN) {
       sendInput(0, ACT_SPECIAL, true);
+      setTimeout(() => highlightAct(ACT_SPECIAL, false), 90);
       return;
     }
-    touchStart = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (st !== STATE_FIGHT) return;
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, triggered: false, blocking: false };
   });
 
-  canvas.addEventListener('pointerup', (e) => {
-    if (!touchStart) return;
-    const dx = e.clientX - touchStart.x;
-    const dy = e.clientY - touchStart.y;
-    const rect = canvas.getBoundingClientRect();
-    touchStart = null;
-    if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy)) {
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag || drag.id !== e.pointerId || drag.triggered) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy)) {
+      drag.triggered = true;
       sendInput(0, dx < 0 ? ACT_DODGE_L : ACT_DODGE_R, true);
-    } else if (dy > 28) {
+      setTimeout(() => highlightAct(dx < 0 ? ACT_DODGE_L : ACT_DODGE_R, false), 140);
+    } else if (dy > 20 && Math.abs(dy) > Math.abs(dx)) {
+      drag.triggered = true;
+      drag.blocking = true;
       sendInput(0, ACT_BLOCK, true);
-      setTimeout(() => sendInput(0, ACT_BLOCK, false), 320);
-    } else {
-      const rx = (e.clientX - rect.left) / rect.width;
-      if (rx < 0.35) sendInput(0, ACT_PUNCH_L, true);
-      else if (rx > 0.65) sendInput(0, ACT_PUNCH_R, true);
-      else sendInput(0, ACT_SPECIAL, true);
     }
   });
 
-  // --- Gamepad API (PC Xbox / PlayStation / USB controllers) ---
+  function endDrag(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const d = drag;
+    drag = null;
+    if (d.blocking) {
+      sendInput(0, ACT_BLOCK, false);
+      return;
+    }
+    if (!d.triggered && wasm && wasm.game_state() === STATE_FIGHT) {
+      const rect = canvas.getBoundingClientRect();
+      const rx = (e.clientX - rect.left) / rect.width;
+      const act = rx < 0.38 ? ACT_PUNCH_L : rx > 0.62 ? ACT_PUNCH_R : ACT_SPECIAL;
+      sendInput(0, act, true);
+      setTimeout(() => highlightAct(act, false), 100);
+    }
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  // --- Gamepad API (PC controllers) ---
   let gpPrev = {};
   function pollGamepad() {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -505,7 +910,7 @@
   }
 
   boot().catch((err) => {
-    loadingEl.textContent = 'ERRO AO CARREGAR WASM';
+    loadingEl.textContent = 'ERRO AO CARREGAR O JOGO';
     console.error(err);
   });
 })();

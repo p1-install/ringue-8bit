@@ -283,8 +283,9 @@ fn json_u32(s: &str, key: &str) -> Option<u32> {
 fn room_loop(rx: Receiver<ServerMsg>) {
     let mut rooms: HashMap<String, Room> = HashMap::new();
     let mut client_room: HashMap<u64, String> = HashMap::new();
-    let tick_dur = Duration::from_millis(33); // ~30 Hz authoritative server
+    let tick_dur = Duration::from_nanos(16_666_667); // 60 Hz authoritative server
     let mut last = Instant::now();
+    let mut next_tick = last + tick_dur;
 
     loop {
         while let Ok(msg) = rx.try_recv() {
@@ -348,7 +349,14 @@ fn room_loop(rx: Receiver<ServerMsg>) {
             room.tick(dt);
         }
 
-        thread::sleep(tick_dur);
+        let now = Instant::now();
+        if now < next_tick {
+            thread::sleep(next_tick - now);
+        }
+        next_tick += tick_dur;
+        if next_tick < now {
+            next_tick = now + tick_dur;
+        }
     }
 }
 
